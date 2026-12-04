@@ -211,7 +211,7 @@ const Veille = (() => {
     if (brouillon && fiche.valeurs.GPS) { fiche.valeurs.GPS = ''; delete fiche.lieu; await DB.mettre(fiche); }
     const cat = (await Recensement.catalogue()).filter(p => p.STATUT !== 'EXCLU' && p.ID && !String(p.ID).startsWith('(') && actif(p));
     V = { fiche, cat, parId: Object.fromEntries(cat.map(p => [p.ID, p])), etape: 0, montrer: false, mini: await Recensement.miniatures() };
-    if (fiche.ia) CATEGORIES.forEach(c => appliquerIA(fiche, c, V.parId));   // analyses arrivées visite fermée
+    if (fiche.ia && iaActive()) CATEGORIES.forEach(c => appliquerIA(fiche, c, V.parId));   // analyses arrivées visite fermée
     V.gpsAnciens = await positionsPrecedentes(fiche.id);
     history.pushState({ vue: 'veille' }, '');
     construire();
@@ -376,7 +376,7 @@ const Veille = (() => {
     f.emp[c].push(e);
     f.meta[c].push(Object.assign({ hash, uid: uuid() }, meta));
     sauver();
-    analyser(c, f.photos[c].length - 1);   // en ligne : liste proposée par l'IA, sans attendre
+    analyser(c, f.photos[c].length - 1);   // seulement si l'analyse est activée dans les paramètres (désactivée par défaut)
     return true;
   }
 
@@ -390,9 +390,11 @@ const Veille = (() => {
   const IA_RELANCES = () => window.__IA_RELANCES || [60, 180, 300];   // nouveaux essais automatiques d'une photo non analysée (secondes)
   const ORDRE_CONFIANCE = { haute: 3, moyenne: 2, basse: 1 };
   const iaEnCours = new Set();                 // identifiants des photos en cours d'analyse
+  // Depuis le 04/12/2026 (1.28.0) : analyse DÉSACTIVÉE par défaut. Le merchandiser saisit 100 % des données ; les photos
+  // du rayon et ses saisies servent à entraîner l'IA locale en back office. Réactivable dans les paramètres (iaListe).
   const iaActive = () => {
     const r = Reglages.lire();
-    return r.iaPhotos !== false && !!r.url && !(r.iaIndispo && Date.now() - new Date(r.iaIndispo) < IA_PAUSE_MS);
+    return r.iaListe === true && !!r.url && !(r.iaIndispo && Date.now() - new Date(r.iaIndispo) < IA_PAUSE_MS);
   };
 
   function reduireData(data, max, qualite) {
@@ -537,7 +539,7 @@ const Veille = (() => {
   function blocIA(c) {
     const f = V.fiche;
     const r = Reglages.lire();
-    if (r.iaPhotos === false || !r.url) return null;
+    if (r.iaListe !== true || !r.url) return null;
     const g = agregerIA(f, c);
     if (!g.total || (!iaActive() && !g.ok)) return null;   // serveur sans IA : rien à afficher, saisie classique
     const aRelancer = ((f.meta || {})[c] || []).some((mt, i) => mt && mt.uid && (f.photos[c] || [])[i] && !iaEnCours.has(mt.uid)
