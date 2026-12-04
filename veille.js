@@ -579,27 +579,15 @@ const Veille = (() => {
     CATEGORIES.forEach((c, i) => {
       if (f.absentes[c]) return;
       if (!photosDe(c)) pb[i + 1].push('photo du rayon');
-      for (const id in f.lignes) {
-        const l = f.lignes[id], p = V.parId[id];
-        if (!p || p.CATEGORIE !== c || l.present !== true) continue;
-        if (!(Number(l.prix) > 0)) pb[i + 1].push(`prix ${p.NOM_SYSTEME}`);
-        if (modeFacing() === 'saisie' && vide(l.facing)) pb[i + 1].push(`facing ${p.NOM_SYSTEME}`);
-        // Seul le rayon principal est relevé : un produit présent a au moins 1 facing, sinon il est absent
-        else if (modeFacing() === 'saisie' && Number(l.facing) === 0) pb[i + 1].push(`facing ${p.NOM_SYSTEME} à 0 (marquez-le « Absent »)`);
-      }
-      // Facing total du rayon : saisi pour chaque segment, et au moins égal aux facings des produits relevés
+      // Prix et facings facultatifs depuis le 04/12/2026 (magasins sans prix affichés ni facing relevable).
+      // Facing total : facultatif, mais s'il est saisi il ne peut pas être inférieur aux facings des produits relevés.
       const sommes = totauxFacing(f, V.parId);
       for (const s of Recensement.SEGMENTS.filter(x => x.cat === c)) {
         const v = (f.totaux || {})[s.nom];
-        if (vide(v)) pb[i + 1].push(`facing total ${s.nom}`);
-        else if (Number(v) < (sommes[s.nom] || 0)) pb[i + 1].push(`facing total ${s.nom} inférieur aux produits relevés (${sommes[s.nom]})`);
+        if (!vide(v) && Number(v) < (sommes[s.nom] || 0)) pb[i + 1].push(`facing total ${s.nom} inférieur aux produits relevés (${sommes[s.nom]})`);
       }
       aVerif.forEach(u => { if (u.startsWith(c + '|')) pb[i + 1].push('marque ' + u.split('|')[1] + ' à vérifier'); });
-      const gammes = gammesAConfirmer(c);
-      for (const m in gammes) {
-        const n = gammes[m].filter(id => !f.lignes[id]).length;
-        if (n) pb[i + 1].push(`${m} : ${n} autre(s) produit(s) à confirmer (présent ou absent)`);
-      }
+      // Autres produits des marques reprises laissés sans réponse : considérés absents à la fin de la visite (non bloquant)
     });
     // Équipements : nombre obligatoire (0 compris), puis photo avant et après pour chaque appareil
     for (const q of EQUIPEMENTS) {
@@ -849,7 +837,7 @@ const Veille = (() => {
     if (absente) return h('section', {}, blocs);
     blocs.push(h('ol', { class: 'pas-categorie' },
       h('li', {}, 'Photos du rayon'),
-      h('li', {}, 'Prix et facing de chaque produit présent ; « Absent » s\'il n\'est plus en rayon'),
+      h('li', {}, 'Prix et facing de chaque produit présent, s\'ils sont relevables (sinon laissez vide) ; « Absent » s\'il n\'est plus en rayon'),
       h('li', {}, 'Ajout des produits présents qui manquent'),
       h('li', {}, 'Facing total du rayon (en bas de l\'écran)')));
 
@@ -958,11 +946,11 @@ const Veille = (() => {
       const sommes = totauxFacing(f, V.parId);
       f.totaux = f.totaux || {};
       blocs.push(h('div', { class: 'champ total' },
-        h('span', { class: 'champ-lib' }, 'Facing total du rayon', h('span', { class: 'req' }, ' *')),
-        h('small', { class: 'aide' }, 'À remplir en dernier. Pour chaque format, comptez toutes les unités de face du rayon, toutes marques confondues, y compris les produits non relevés ci-dessus. 0 si aucun produit de ce format.'),
+        h('span', { class: 'champ-lib' }, 'Facing total du rayon'),
+        h('small', { class: 'aide' }, 'À remplir en dernier. Pour chaque format, comptez toutes les unités de face du rayon, toutes marques confondues, y compris les produits non relevés ci-dessus. 0 si aucun produit de ce format ; laissez vide si le rayon ne permet pas de compter.'),
         segs.map(s => {
           const v = f.totaux[s.nom];
-          const manque = V.montrer && (vide(v) || Number(v) < (sommes[s.nom] || 0));
+          const manque = V.montrer && !vide(v) && Number(v) < (sommes[s.nom] || 0);
           return h('label', { class: 'mini ligne-total' + (manque ? ' manque' : '') },
             h('span', { class: 'mini-lib' }, s.nom),
             h('input', { type: 'text', inputmode: 'numeric', enterkeyhint: 'next', value: v ?? '', 'data-total': s.nom, autocomplete: 'off' }),
@@ -979,10 +967,10 @@ const Veille = (() => {
     if (!liste.length) return null;
     const f = V.fiche;
     const restants = liste.filter(id => !f.lignes[id]).length;
-    return h('div', { class: 'gamme' + (V.montrer && restants ? ' manque' : '') },
+    return h('div', { class: 'gamme' },
       h('div', { class: 'gamme-tete' },
         h('strong', {}, `Autres produits ${marque} : présents aujourd'hui ?`),
-        h('small', { class: 'discret' }, restants ? `Absents de la dernière visite. Vérifiez chacun en rayon (${restants} à confirmer).` : '✓ Tous confirmés')),
+        h('small', { class: 'discret' }, restants ? `Absents de la dernière visite. Vérifiez chacun en rayon : sans réponse, ils seront comptés absents (${restants} sans réponse).` : '✓ Tous confirmés')),
       liste.map(id => {
         const p = V.parId[id], abs = !!f.lignes[id];
         const court = p.NOM_SYSTEME.startsWith(marque + ' ') ? p.NOM_SYSTEME.slice(marque.length + 1) : p.NOM_SYSTEME;
@@ -1047,8 +1035,8 @@ const Veille = (() => {
     const l = V.fiche.lignes[id], p = V.parId[id];
     const court = p.NOM_SYSTEME.startsWith(marque + ' ') ? p.NOM_SYSTEME.slice(marque.length + 1) : p.NOM_SYSTEME;
     const absent = l.present === false;
-    // Prix : obligatoire et > 0 ; facing rayon : obligatoire et au moins 1 (sinon le produit est absent)
-    const manque = champ => champ === 'prix' ? !(Number(l.prix) > 0) : champ === 'facing' ? !(Number(l.facing) > 0) : false;
+    // Prix et facing rayon facultatifs depuis le 04/12/2026 (magasins sans prix affichés ni facing relevable)
+    const manque = () => false;
     const hors = horsFourchette(id);
     const mini = (lib, champ, info) => h('label', { class: 'mini' + (V.montrer && manque(champ) ? ' manque' : '') + (champ === 'prix' && hors ? ' hors' : '') },
       h('span', { class: 'mini-lib' }, lib),
@@ -1322,6 +1310,9 @@ const Veille = (() => {
         return;
       }
     }
+    // Produits de la gamme laissés sans réponse : absents (demande du 04/12/2026)
+    CATEGORIES.filter(c => !f.absentes[c]).forEach(c => Object.values(gammesAConfirmer(c)).flat()
+      .forEach(id => { if (!f.lignes[id]) f.lignes[id] = { present: false, verifie: true, auto: true }; }));
     f.valeurs.FIN = maintenant();
     f.statut = 'finalisee';
     f.finaliseLe = maintenant();
@@ -1364,7 +1355,7 @@ const Veille = (() => {
     const [lat, lon, , acc] = String(f.valeurs.GPS || '').split(' ');
     const lieu = f.lieu && f.lieu.position === f.valeurs.GPS ? f.lieu : {};   // vide : complété par le serveur à la réception
     const lignes = Object.entries(f.lignes).filter(([id]) => parId[id]);
-    const repris = lignes.filter(([, l]) => l.repris && l.present === true);
+    const repris = lignes.filter(([, l]) => l.repris && l.present === true && !vide(l.prix));
     const inchanges = repris.filter(([, l]) => String(l.prix) === String(l.repris.prix));
     const visite = {
       _id: f.id, DATE: f.valeurs.DATE, SOUMIS_LE: f.finaliseLe || '', APPAREIL: f.appareil || '', MERCHANDISEUR: nomMerch(f.valeurs.MERCH),
@@ -1408,11 +1399,11 @@ const Veille = (() => {
       return Object.assign({
         _id_visite: f.id, DATE: f.valeurs.DATE, MAGASIN_CODE: f.valeurs.MAGASIN, REF_ID: id, SEGMENT_FACING: Recensement.segmentFacing(p),
         PRESENT: l.present === true ? 'OUI' : 'NON', PRIX: l.present === true ? l.prix : '',
-        PRIX_REPRIS: l.present !== true ? '' : l.repris ? (String(l.prix) === String(l.repris.prix) ? 'INCHANGE' : 'MODIFIE') : 'NOUVEAU',
+        PRIX_REPRIS: l.present !== true || vide(l.prix) ? '' : l.repris ? (String(l.prix) === String(l.repris.prix) ? 'INCHANGE' : 'MODIFIE') : 'NOUVEAU',
         PRIX_ALERTE: hors ? `HORS FOURCHETTE ${hors.min}-${hors.max}` : '',
         // FACING = facing rayon saisi par l'agent ; FACING_REPRIS = comparaison avec la dernière visite (préremplissage)
         FACING: l.present === true ? l.facing : '',
-        FACING_REPRIS: l.present !== true ? '' : l.repris && !vide(l.repris.facing) ? (String(l.facing) === String(l.repris.facing) ? 'INCHANGE' : 'MODIFIE') : 'NOUVEAU',
+        FACING_REPRIS: l.present !== true || vide(l.facing) ? '' : l.repris && !vide(l.repris.facing) ? (String(l.facing) === String(l.repris.facing) ? 'INCHANGE' : 'MODIFIE') : 'NOUVEAU',
       }, ia);
     });
     return { visite, releves };
