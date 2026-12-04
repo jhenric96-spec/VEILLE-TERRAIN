@@ -529,7 +529,7 @@ const Veille = (() => {
         if (vide(l[champ]) || l[champ] === l[memo]) { l[champ] = val; l[memo] = val; }
       };
       // Facings : jamais pré-remplis, l'agent compte lui-même ; le comptage de l'IA reste dans l.ia (colonne FACING_IA) pour la mesurer
-      if (s.prix && !l.repris) remplir('prix', s.prix, 'iaPrix');   // produit repris : le prix de la dernière visite reste proposé
+      if (s.prix && !l.repris) remplir('prix', s.prix, 'iaPrix');   // produit repris : l'agent relève le prix (le dernier est rappelé sous la case)
     }
   }
 
@@ -712,9 +712,9 @@ const Veille = (() => {
 
     if (f.prerempli) {
       blocs.push(h('div', { class: 'bandeau-repris' },
-        `Produits et prix repris de la visite du ${dateFr(f.prerempli.date)}${f.prerempli.par ? ' (' + f.prerempli.par + ')' : ''} : `,
-        `${f.prerempli.nb} référence(s). Dans chaque catégorie : marquez « Absent » les produits qui ne sont plus en rayon, corrigez les prix `
-        + 'qui ont changé, comptez les facings (le facing précédent est rappelé sous chaque case), puis touchez « ✓ Conforme » sous chaque marque vérifiée.'));
+        `Produits repris de la visite du ${dateFr(f.prerempli.date)}${f.prerempli.par ? ' (' + f.prerempli.par + ')' : ''} : `,
+        `${f.prerempli.nb} référence(s). Dans chaque catégorie : marquez « Absent » les produits qui ne sont plus en rayon, relevez les prix `
+        + 'et comptez les facings (ceux de la dernière visite sont rappelés sous chaque case), puis touchez « ✓ Conforme » sous chaque marque vérifiée.'));
     } else if (m) {
       blocs.push(h('div', { class: 'bandeau-repris' }, 'Pas de visite récente connue pour ce magasin : ajoutez les produits présents dans chaque catégorie.'));
     }
@@ -813,9 +813,10 @@ const Veille = (() => {
       for (const id in d.lignes) {
         if (!V.parId[id]) continue;
         const prix = prixValide(d.lignes[id].prix);
-        // Facing rayon de la dernière visite : rappelé sous la case (« dernier : N »), la case reste vide à compter (04/12/2026)
+        // Prix et facing de la dernière visite : rappelés sous les cases (« dernier : … »), les cases restent vides
+        // à relever en rayon (facing le 04/12/2026, prix le 04/12/2026)
         const facing = facingValide(d.lignes[id].facing);
-        f.lignes[id] = { present: true, prix, facing: '', repris: { prix, facing } };
+        f.lignes[id] = { present: true, prix: '', facing: '', repris: { prix, facing } };
         nb++;
       }
       f.prerempli = { date: d.date, par: d.par, source: d.source, nb };
@@ -893,7 +894,7 @@ const Veille = (() => {
         h('div', { class: 'groupe-tete' }, h('span', { class: 'groupe-nom' }, marque)),
         h('div', { class: 'groupe-corps' }, parMarque[marque].map(id => ligneProduit(id, marque))),
         blocGamme(c, marque, confirmer[marque] || []),
-        av ? h('div', { class: 'verif' }, h('span', { class: 'verif-texte' }, `Repris du ${dateFr(f.prerempli.date)} : prix vérifiés et facings comptés ?`),
+        av ? h('div', { class: 'verif' }, h('span', { class: 'verif-texte' }, `Repris du ${dateFr(f.prerempli.date)} : prix relevés et facings comptés ?`),
           h('button', { class: 'btn petit conforme', 'data-act': 'conforme', 'data-v': u }, '✓ Conforme')) : null));
     }
 
