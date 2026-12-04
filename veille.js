@@ -712,9 +712,9 @@ const Veille = (() => {
 
     if (f.prerempli) {
       blocs.push(h('div', { class: 'bandeau-repris' },
-        `Produits, prix et facings repris de la visite du ${dateFr(f.prerempli.date)}${f.prerempli.par ? ' (' + f.prerempli.par + ')' : ''} : `,
-        `${f.prerempli.nb} référence(s). Dans chaque catégorie : marquez « Absent » les produits qui ne sont plus en rayon, corrigez les prix et les facings `
-        + 'qui ont changé, puis touchez « ✓ Conforme » sous chaque marque vérifiée.'));
+        `Produits et prix repris de la visite du ${dateFr(f.prerempli.date)}${f.prerempli.par ? ' (' + f.prerempli.par + ')' : ''} : `,
+        `${f.prerempli.nb} référence(s). Dans chaque catégorie : marquez « Absent » les produits qui ne sont plus en rayon, corrigez les prix `
+        + 'qui ont changé, comptez les facings (le facing précédent est rappelé sous chaque case), puis touchez « ✓ Conforme » sous chaque marque vérifiée.'));
     } else if (m) {
       blocs.push(h('div', { class: 'bandeau-repris' }, 'Pas de visite récente connue pour ce magasin : ajoutez les produits présents dans chaque catégorie.'));
     }
@@ -813,8 +813,9 @@ const Veille = (() => {
       for (const id in d.lignes) {
         if (!V.parId[id]) continue;
         const prix = prixValide(d.lignes[id].prix);
-        const facing = facingValide(d.lignes[id].facing);   // facing rayon de la dernière visite, à corriger s'il a changé
-        f.lignes[id] = { present: true, prix, facing, repris: { prix, facing } };
+        // Facing rayon de la dernière visite : rappelé sous la case (« dernier : N »), la case reste vide à compter (04/12/2026)
+        const facing = facingValide(d.lignes[id].facing);
+        f.lignes[id] = { present: true, prix, facing: '', repris: { prix, facing } };
         nb++;
       }
       f.prerempli = { date: d.date, par: d.par, source: d.source, nb };
@@ -892,7 +893,7 @@ const Veille = (() => {
         h('div', { class: 'groupe-tete' }, h('span', { class: 'groupe-nom' }, marque)),
         h('div', { class: 'groupe-corps' }, parMarque[marque].map(id => ligneProduit(id, marque))),
         blocGamme(c, marque, confirmer[marque] || []),
-        av ? h('div', { class: 'verif' }, h('span', { class: 'verif-texte' }, `Repris du ${dateFr(f.prerempli.date)} : prix et facings vérifiés ?`),
+        av ? h('div', { class: 'verif' }, h('span', { class: 'verif-texte' }, `Repris du ${dateFr(f.prerempli.date)} : prix vérifiés et facings comptés ?`),
           h('button', { class: 'btn petit conforme', 'data-act': 'conforme', 'data-v': u }, '✓ Conforme')) : null));
     }
 
