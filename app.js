@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.5.1';
+const VERSION_APP = '2.6.0';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -1074,7 +1074,9 @@ function boutonsOuiNon(c) {
 function groupeMarque(c) {
   const marque = nomMarque(c.l);
   return h('div', { class: 'groupe', 'data-n': c.n },
-    h('div', { class: 'groupe-tete' }, h('span', { class: 'groupe-nom' }, marque, rappel(c)), boutonsOuiNon(c)),
+    h('div', { class: 'groupe-tete' },
+      h('div', { class: 'groupe-titre' }, h('span', { class: 'groupe-nom' }, marque, rappel(c)), h('small', { class: 'groupe-compte', hidden: true })),
+      boutonsOuiNon(c)),
     h('div', { class: 'groupe-corps' }, c.enfants.map(e => (e.t === 'integer' || e.t === 'decimal') && !e.ouiNon
       ? h('div', { class: 'valeurs' }, miniNombre(e, true)) : noeud(e, marque))));
 }
@@ -1277,6 +1279,40 @@ function apresModification() {
   E.minuteur = setTimeout(async () => { await DB.mettre(E.fiche); if (etat) etat.textContent = 'Enregistré'; }, 500);
 }
 
+// Lisibilité des rayons (21/12/2026) : état de chaque marque (Oui / Non / sans réponse) et de chaque produit pour les
+// couleurs, compteur « 3/11 répondus » dans l'en-tête de la marque, corps de la marque replié quand rien n'y est affiché.
+function majGroupes(F, valeurs, vis) {
+  if (!E.corps) return;
+  if (!E.groupesEl) {
+    E.groupesEl = [...E.corps.querySelectorAll('.groupe[data-n]')].map(el => ({
+      el, c: F.index[el.dataset.n], compte: el.querySelector(':scope > .groupe-tete .groupe-compte'), corps: el.querySelector(':scope > .groupe-corps') }))
+      .filter(g => g.c);
+    E.produitsEl = [...E.corps.querySelectorAll('.produit[data-n]')].map(el => ({ el, c: F.index[el.dataset.n] })).filter(x => x.c && x.c.ouiNon);
+  }
+  const etat = (el, c, pre) => {
+    const v = valeurs[c.n];
+    el.classList.toggle(pre + '-oui', v === c.vOui);
+    el.classList.toggle(pre + '-non', v === c.vNon);
+    return v;
+  };
+  for (const { el, c } of E.produitsEl) etat(el, c, 'p');
+  const affiche = x => !x.hidden && (!x.classList.contains('valeurs') || [...x.children].some(affiche));
+  for (const g of E.groupesEl) {
+    const v = etat(g.el, g.c, 'g');
+    if (g.compte) {
+      const prods = g.c.enfants.filter(e => e.ouiNon && vis[e.n]);
+      const r = prods.filter(e => !vide(valeurs[e.n])).length;
+      const montre = v === g.c.vOui && prods.length > 0;
+      g.compte.hidden = !montre;
+      if (montre) {
+        g.compte.textContent = r === prods.length ? `✓ ${r}/${prods.length} répondus` : `${r}/${prods.length} répondus`;
+        g.compte.classList.toggle('complet', r === prods.length);
+      }
+    }
+    if (g.corps) { const cache = ![...g.corps.children].some(affiche); if (g.corps.hidden !== cache) g.corps.hidden = cache; }
+  }
+}
+
 function rafraichir() {
   const { F, fiche } = E;
   const vis = visibilite(F, fiche.valeurs);
@@ -1285,6 +1321,7 @@ function rafraichir() {
     const cache = !vis[n];
     if (E.blocs[n].hidden !== cache) E.blocs[n].hidden = cache;
   }
+  majGroupes(F, fiche.valeurs, vis);
   const manq = manquants(F, fiche.valeurs, vis);
   const manqSet = new Set(manq.map(c => c.n));
   if (E.montrerManquants || E.manqAffiches) {

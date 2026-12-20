@@ -14,6 +14,7 @@
   --avert-fond: #fff3dc;
   --manque: #c62828;
   --rayon: 10px;
+  --tete-groupe: #e9eef8;
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -21,7 +22,7 @@
     --fond: #111818; --surface: #1a2323; --texte: #e6eeee; --discret: #9aabab; --bord: #2e3b3b;
     --primaire: #8fa8e0; --primaire-texte: #0b1530;
     --oui: #6fd28f; --oui-fond: #17331f; --non: #f09a9a; --non-fond: #3a1d1d;
-    --avert: #ffc266; --avert-fond: #3a2c10; --manque: #ff6b6b;
+    --avert: #ffc266; --avert-fond: #3a2c10; --manque: #ff6b6b; --tete-groupe: #1f2a40;
     color-scheme: dark;
   }
 }
@@ -156,7 +157,10 @@ hr { border: 0; border-top: 1px solid var(--bord); margin: 20px 0; }
 /* Marques et produits */
 .groupe { background: var(--surface); border: 1px solid var(--bord); border-radius: var(--rayon); margin-bottom: 10px; overflow: hidden; }
 .groupe-tete { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; }
+.groupe-titre { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .groupe-nom { font-weight: 700; }
+.groupe-compte { font-size: .75rem; font-weight: 600; color: var(--avert); }
+.groupe-compte.complet { color: var(--oui); }
 .groupe-corps { border-top: 1px solid var(--bord); padding: 4px 0; }
 .groupe-corps:not(:has(> :not([hidden]))) { display: none; }
 .groupe-corps > .valeurs { padding: 6px 12px; }
@@ -166,6 +170,38 @@ hr { border: 0; border-top: 1px solid var(--bord); margin: 20px 0; }
 .produit { padding: 8px 12px; border-bottom: 1px solid var(--bord); }
 .groupe-corps > .produit:last-child { border-bottom: 0; }
 .editeur .etape > .produit { background: var(--surface); border: 1px solid var(--bord); border-radius: var(--rayon); margin-bottom: 10px; }
+
+/* AUDIT GMS : chaque marque est un bloc bien délimité (21/12/2026) : en-tête teinté, barre latérale de couleur
+   (bleu = à répondre, vert = Oui, gris = Non), produits en petites cartes séparées sur fond gris, espace entre marques */
+.editeur .etape > .groupe, .editeur .etape > .produit {
+  margin-bottom: 14px; border-left: 5px solid var(--primaire); box-shadow: 0 1px 3px rgba(0, 0, 0, .08);
+}
+.editeur .etape > .groupe > .groupe-tete { background: var(--tete-groupe); padding: 12px; }
+.editeur .etape > .groupe > .groupe-tete .groupe-nom { color: var(--primaire); font-size: 1.02rem; letter-spacing: .02em; }
+.editeur .etape > .g-oui, .editeur .etape > .p-oui { border-left-color: var(--oui); }
+.editeur .etape > .g-oui > .groupe-tete { background: var(--oui-fond); }
+.editeur .etape > .g-oui > .groupe-tete .groupe-nom { color: var(--oui); }
+.editeur .etape > .g-non, .editeur .etape > .p-non { border-left-color: var(--bord); box-shadow: none; }
+.editeur .etape > .g-non > .groupe-tete { background: var(--surface); }
+.editeur .etape > .g-non > .groupe-tete .groupe-nom { color: var(--discret); }
+.editeur .groupe-corps { background: var(--fond); padding: 8px; border-top: 1px solid var(--bord); }
+.editeur .groupe-corps[hidden] { display: none; }
+.editeur .groupe-corps > .produit {
+  background: var(--surface); border: 1px solid var(--bord); border-radius: 8px; margin-bottom: 6px; padding: 8px 10px;
+}
+.editeur .groupe-corps > .produit:last-child { margin-bottom: 0; border-bottom: 1px solid var(--bord); }
+.editeur .groupe-corps > .produit.p-oui { box-shadow: inset 4px 0 0 var(--oui); }
+.editeur .groupe-corps > .produit.p-non .produit-nom { color: var(--discret); }
+.editeur .groupe-corps > .valeurs {
+  background: var(--surface); border: 1px dashed var(--primaire); border-radius: 8px; padding: 8px 10px; margin: 0 0 6px;
+}
+.editeur .groupe-corps > .valeurs:not(:has(> :not([hidden]))) { display: none; }
+.editeur .groupe .groupe { margin: 0 0 6px; border-radius: 8px; }
+.editeur .groupe-corps .champ { margin: 0 0 6px; }
+.editeur .produit-nom { font-weight: 500; }
+/* Réponses manquantes (après « Terminer ») : le rouge reste prioritaire sur les couleurs ci-dessus */
+.editeur .etape .produit.manque, .editeur .etape .groupe.manque > .groupe-tete { background: var(--non-fond); }
+.editeur .etape > .groupe.manque, .editeur .etape > .produit.manque { border-left-color: var(--manque); }
 .produit-tete { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .produit-nom { font-size: .95rem; }
 .valeurs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
