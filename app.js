@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.1.0';
+const VERSION_APP = '2.2.0';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -305,7 +305,7 @@ function ligneExport(F, fiche) {
     if (c.t === 'image') mettre(`${titre}_URL`, val);   // le serveur remplace le nom de la photo par son lien Drive
   }
   // Supervision : part des réponses identiques au rappel de la visite précédente
-  const r = fiche.rappel || fiche.prerempli;
+  const r = RAPPEL_ACTIF ? fiche.rappel || fiche.prerempli : null;
   let identiques = '';
   if (r) {
     const vals = r.valeurs || r.champs || {};
@@ -313,7 +313,8 @@ function ligneExport(F, fiche) {
     identiques = vus.length ? Math.round(100 * vus.filter(n => String(fiche.valeurs[n]) === String(vals[n])).length / vus.length) : '';
   }
   Object.entries({ _id: fiche.id, _uuid: fiche.id, _submission_time: fiche.finaliseLe || '', __version__: F.version || '',
-    _soumis_le: fiche.finaliseLe || '', _appareil: fiche.appareil || '', _rappel_depuis: r ? r.date || '' : '', _identiques_rappel_pct: identiques })
+    _soumis_le: fiche.finaliseLe || '', _appareil: fiche.appareil || '',
+    ...(RAPPEL_ACTIF ? { _rappel_depuis: r ? r.date || '' : '', _identiques_rappel_pct: identiques } : {}) })
     .forEach(([k, v]) => mettre(k, v));
   return { entetes, ligne };
 }
@@ -384,7 +385,12 @@ async function derniereVisite(F, cle, exclureId) {
   return candidats[0] && candidats[0].date >= limite ? candidats[0] : null;
 }
 
+// Rappel de la dernière visite supprimé le 21/12/2026 (décision de l'utilisateur) : l'historique n'est plus téléchargé
+// ni affiché. Les tests de l'ancien fonctionnement le réactivent par window.__RAPPEL_ACTIF = true.
+const RAPPEL_ACTIF = window.__RAPPEL_ACTIF === true;
+
 async function telechargerHistorique({ force = false, silencieux = true } = {}) {
+  if (!RAPPEL_ACTIF) return;
   const r = Reglages.lire();
   if (!r.url || !navigator.onLine) { if (!silencieux) toast('Serveur non configuré ou pas de réseau'); return; }
   // Le fichier pèse environ 1 Mo : une mise à jour toutes les 6 heures suffit.
@@ -951,6 +957,7 @@ const dateFr = d => (/^\d{4}-\d{2}-\d{2}/.test(d || '') ? d.slice(0, 10).split('
 async function preremplir() {
   const { F, fiche } = E;
   const cle = clePdv(F, fiche.valeurs);
+  if (!RAPPEL_ACTIF) { fiche.rappel = null; fiche.prerempli = null; return; }
   if (!cle || (fiche.rappel && fiche.rappel.magasin === cle)) return;
   const v = await derniereVisite(F, cle, fiche.id);
   if (!E || E.fiche !== fiche) return;
@@ -980,7 +987,7 @@ function texteRappel(c, v) {
 }
 
 function majRappels() {
-  const r = E.fiche.rappel;
+  const r = RAPPEL_ACTIF ? E.fiche.rappel : null;
   E.corps.querySelectorAll('[data-rappel]').forEach(el => {
     const c = E.F.index[el.dataset.rappel], v = r && c ? r.valeurs[c.n] : undefined;
     el.textContent = vide(v) ? '' : texteRappel(c, v);
@@ -1110,8 +1117,8 @@ function rafraichir() {
   }
   const bandeau = E.corps.querySelector('.bandeau-repris');
   if (bandeau) {
-    const p = fiche.rappel || fiche.prerempli;
-    bandeau.hidden = !p && !E.sansHistorique;
+    const p = RAPPEL_ACTIF ? fiche.rappel || fiche.prerempli : null;
+    bandeau.hidden = !p && !(RAPPEL_ACTIF && E.sansHistorique);
     bandeau.textContent = fiche.rappel
       ? `Rappel de la visite du ${dateFr(p.date)}${p.par ? ' (' + p.par + ')' : ''} : la réponse précédente est affichée en petit sous chaque question. Relevez tout ce que vous voyez aujourd'hui.`
       : p ? `Fiche préremplie avec la visite du ${dateFr(p.date)}${p.par ? ' (' + p.par + ')' : ''}. Dans chaque rayon, corrigez ce qui a changé ; touchez « ✓ Conforme » pour les marques identiques.`
