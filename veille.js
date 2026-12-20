@@ -102,6 +102,10 @@ const Veille = (() => {
     return { magasins: j.magasinsAjoutes, merchandisers: j.merchandisersAjoutes, gpsRemplis: j.gpsRemplis, gpsManquants: j.gpsManquants, avecGps: liste.filter(x => x.lat).length, total: liste.length };
   }
 
+  // Veille sur catalogue ARCHIVÉE le 20/12/2026 (remplacée par AUDIT GMS, questionnaire Kobo) : plus de carte à l'accueil ;
+  // les fiches déjà commencées restent ouvrables et sont envoyées. Les tests de ce module la réactivent.
+  const ARCHIVE = window.__VEILLE_ACTIVE !== true;
+
   let V = null;   // visite en cours : { fiche, cat, parId, etape, montrer, minuteur }
 
   // Un prix à 0 (rencontré dans l'historique Kobo) n'est pas un prix : il reste à saisir.
@@ -1509,6 +1513,6 @@ const Veille = (() => {
 
   return { FORM, TITRE, carte, resume, ouvrir, nouvelle, nbAEnvoyer, envoyer, telechargerHistorique, lignesExport, depuisKobo, derniereVisite,
     telechargerReferentiels, initialiserReferentiels, chargerReferentiels, merchandisers, nomMerch, fourchette, horsFourchette,
-    _etat: () => V, _problemes: () => problemes(), _gammes: c => gammesAConfirmer(c) };
+    ARCHIVE, _etat: () => V, _problemes: () => problemes(), _gammes: c => gammesAConfirmer(c) };
 })();
 window.Veille = Veille;

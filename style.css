@@ -365,3 +365,7 @@ label.case.champ { flex-direction: row; }
 #bloc-gps .attente { color: var(--primaire); display: flex; align-items: center; gap: 8px; margin: 4px 0; }
 .roue { width: 18px; height: 18px; border: 3px solid var(--bord); border-top-color: var(--primaire); border-radius: 50%; animation: tourne 0.9s linear infinite; flex-shrink: 0; }
 @keyframes tourne { to { transform: rotate(360deg); } }
+
+/* AUDIT GMS : rappel de la réponse de la dernière visite, sous chaque question */
+.rappel { display: block; font-size: .72rem; font-weight: 400; color: var(--discret); margin-top: 2px; }
+.rappel[hidden] { display: none; }

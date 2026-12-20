@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '1.29.0';
+const VERSION_APP = '2.0.0';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -274,22 +274,19 @@ function resume(F, fiche) {
   };
 }
 
-// Ligne d'export au format des exports Kobo (mêmes noms de colonnes, libellés des choix).
+// Ligne d'export au format de l'export Excel de Kobo « AUDIT GMS » (20/12/2026) : en-têtes = libellés des questions
+// (KIRENE 33CL, PRIX KIRENE 33CL…), colonnes GPS et photos (_URL) comme Kobo, colonnes techniques en fin de ligne.
+// Les historiques Kobo et application se raccordent ainsi sans retraitement. Les questions de même libellé
+// (ENSEIGNE, MAGASIN : une par canal ou enseigne dans Kobo) sont regroupées en une seule colonne.
 function ligneExport(F, fiche) {
   const vis = visibilite(F, fiche.valeurs);
-  const entetes = ['_id', '_soumis_le', '_appareil', '_version_formulaire', '_prerempli_depuis', '_prerempli_inchange_pct'];
-  const ligne = { _id: fiche.id, _soumis_le: fiche.finaliseLe || '', _appareil: fiche.appareil || '', _version_formulaire: F.version || '',
-    _prerempli_depuis: '', _prerempli_inchange_pct: '' };
-  // Supervision : part des valeurs reprises de la visite précédente et laissées telles quelles.
-  if (fiche.prerempli) {
-    const repris = Object.keys(fiche.prerempli.champs).filter(n => vis[n]);
-    const inchanges = repris.filter(n => String(fiche.valeurs[n] ?? '') === String(fiche.prerempli.champs[n]));
-    ligne._prerempli_depuis = fiche.prerempli.date || '';
-    ligne._prerempli_inchange_pct = repris.length ? Math.round(100 * inchanges.length / repris.length) : '';
-  }
+  const entetes = [], ligne = {};
+  const mettre = (k, v) => {
+    if (!(k in ligne)) { entetes.push(k); ligne[k] = v; } else if (vide(ligne[k]) && !vide(v)) ligne[k] = v;
+  };
   for (const c of F.champs) {
     if (c.t === 'note') continue;
-    entetes.push(c.n);
+    const titre = c.t === 'start' || c.t === 'end' ? c.n : (c.l || c.n);
     const brut = vis[c.n] ? fiche.valeurs[c.n] : '';
     let val = brut ?? '';
     if (!vide(brut)) {
@@ -297,16 +294,24 @@ function ligneExport(F, fiche) {
       else if (c.t === 'select_multiple') val = String(brut).split(' ').map(x => libelle(F, c, x)).join(' ');
       else if (c.t === 'integer' || c.t === 'decimal') val = Number(brut);
     }
-    ligne[c.n] = val;
+    mettre(titre, val);
     if (c.t === 'geopoint') {
       const p = String(brut || '').split(' ');
-      ['latitude', 'longitude', 'altitude', 'precision'].forEach((s, i) => {
-        const k = `_${c.n}_${s}`;
-        entetes.push(k);
-        ligne[k] = vide(p[i]) ? '' : Number(p[i]);
-      });
+      ['latitude', 'longitude', 'altitude', 'precision'].forEach((x, i) => mettre(`_${titre}_${x}`, vide(p[i]) ? '' : Number(p[i])));
     }
+    if (c.t === 'image') mettre(`${titre}_URL`, val);   // le serveur remplace le nom de la photo par son lien Drive
   }
+  // Supervision : part des réponses identiques au rappel de la visite précédente
+  const r = fiche.rappel || fiche.prerempli;
+  let identiques = '';
+  if (r) {
+    const vals = r.valeurs || r.champs || {};
+    const vus = Object.keys(vals).filter(n => vis[n] && !vide(fiche.valeurs[n]));
+    identiques = vus.length ? Math.round(100 * vus.filter(n => String(fiche.valeurs[n]) === String(vals[n])).length / vus.length) : '';
+  }
+  Object.entries({ _id: fiche.id, _uuid: fiche.id, _submission_time: fiche.finaliseLe || '', __version__: F.version || '',
+    _soumis_le: fiche.finaliseLe || '', _appareil: fiche.appareil || '', _rappel_depuis: r ? r.date || '' : '', _identiques_rappel_pct: identiques })
+    .forEach(([k, v]) => mettre(k, v));
   return { entetes, ligne };
 }
 
@@ -318,7 +323,8 @@ function ligneExport(F, fiche) {
 function normaliser(F, brut, libelles) {
   const valeurs = {};
   for (const c of F.champs) {
-    const v = brut[c.n];
+    // Feuille AUDIT GMS : colonnes nommées par libellé ; historique Kobo : par nom de question
+    const v = brut[c.n] !== undefined ? brut[c.n] : libelles && c.l ? brut[c.l] : undefined;
     if (vide(v)) continue;
     if (c.t === 'select_one') {
       const liste = F.listes[c.liste] || [];
@@ -439,15 +445,18 @@ async function afficherAccueil() {
   const bandeauIos = bandeauInstallationIphone(r);
   if (bandeauIos) main.append(bandeauIos);
 
-  // La veille GMS sur catalogue remplace le formulaire Kobo « gms », gardé pour la liste des magasins et l'historique.
-  if (window.Veille) main.append(await Veille.carte());
+  // AUDIT GMS (20/12/2026) : le questionnaire Kobo « AUDIT GMS » à l'identique, préféré par les merchandisers.
+  // La veille sur catalogue est archivée (Veille.ARCHIVE) : ses fiches en cours restent dans les listes ci-dessous.
+  const veilleActive = window.Veille && !Veille.ARCHIVE;
+  if (veilleActive) main.append(await Veille.carte());
   for (const cle in FORMS) {
     const F = FORMS[cle];
-    if (window.Veille && cle === 'gms') continue;
+    if (veilleActive && cle === 'gms') continue;
+    const rayons = F.sections.filter(s => !s.entete && s.champs.some(c => c.ouiNon)).length;
     main.append(h('section', { class: 'carte-form' },
       h('div', {}, h('h2', {}, F.titre),
-        h('p', { class: 'discret' }, `${F.champs.length} questions · ${F.sections.length} étapes`)),
-      h('button', { class: 'btn primaire', onclick: () => nouvelleFiche(cle) }, '+ Nouvelle fiche')));
+        h('p', { class: 'discret' }, cle === 'gms' ? `${rayons} rayons · questionnaire Kobo` : `${F.champs.length} questions · ${F.sections.length} étapes`)),
+      h('button', { class: 'btn primaire', onclick: () => nouvelleFiche(cle) }, cle === 'gms' ? '+ Nouvelle visite' : '+ Nouvelle fiche')));
   }
   if (!Object.keys(FORMS).length) main.append(h('p', {}, 'Aucun formulaire chargé.'));
   if (window.Recensement) main.append(await Recensement.carte());
@@ -801,6 +810,7 @@ function construireEditeur() {
   corps.addEventListener('keydown', surTouche);
 
   for (const n in E.widgets) synchroniserWidget(n);
+  majRappels();
   rafraichir();
   allerEtape(0);
 }
@@ -852,7 +862,7 @@ function boutonsOuiNon(c) {
 function groupeMarque(c) {
   const marque = nomMarque(c.l);
   return h('div', { class: 'groupe', 'data-n': c.n },
-    h('div', { class: 'groupe-tete' }, h('span', { class: 'groupe-nom' }, marque), boutonsOuiNon(c)),
+    h('div', { class: 'groupe-tete' }, h('span', { class: 'groupe-nom' }, marque, rappel(c)), boutonsOuiNon(c)),
     h('div', { class: 'groupe-corps' }, c.enfants.map(e => (e.t === 'integer' || e.t === 'decimal') && !e.ouiNon
       ? h('div', { class: 'valeurs' }, miniNombre(e, true)) : noeud(e, marque))));
 }
@@ -861,7 +871,7 @@ function ligneProduit(c, marque) {
   const nums = c.enfants.filter(e => e.t === 'integer' || e.t === 'decimal');
   const autres = c.enfants.filter(e => !nums.includes(e));
   return h('div', { class: 'produit', 'data-n': c.n },
-    h('div', { class: 'produit-tete' }, h('span', { class: 'produit-nom' }, raccourcir(c.l, marque)), boutonsOuiNon(c)),
+    h('div', { class: 'produit-tete' }, h('span', { class: 'produit-nom' }, raccourcir(c.l, marque), rappel(c)), boutonsOuiNon(c)),
     nums.length ? h('div', { class: 'valeurs' }, nums.map(e => miniNombre(e))) : null,
     autres.map(e => noeud(e, marque)));
 }
@@ -872,7 +882,7 @@ function miniNombre(c, long = false) {
   return h('label', { class: 'mini', 'data-n': c.n },
     h('span', { class: 'mini-lib' }, court),
     h('input', { type: 'text', inputmode: 'numeric', pattern: '[0-9]*', enterkeyhint: 'next', autocomplete: 'off', 'data-in': c.n, 'aria-label': c.l }),
-    info ? h('small', { class: 'mini-info' }, info) : null);
+    info ? h('small', { class: 'mini-info' }, info) : null, rappel(c));
 }
 
 function champGenerique(c) {
@@ -897,7 +907,7 @@ function champGenerique(c) {
   return h('div', { class: 'champ' + (c.refs ? ' total' : ''), 'data-n': c.n },
     h('span', { class: 'champ-lib' }, c.l || c.n, c.req ? h('span', { class: 'req', 'aria-hidden': 'true' }, ' *') : null),
     c.h && !c.plage ? h('small', { class: 'aide' }, c.h) : null,
-    w, somme);
+    w, somme, rappel(c));
 }
 
 /* Point de vente : une seule recherche au lieu de CANAL → ENSEIGNE → MAGASIN */
@@ -931,33 +941,44 @@ function choisirCascade(K, option) {
 
 const dateFr = d => (/^\d{4}-\d{2}-\d{2}/.test(d || '') ? d.slice(0, 10).split('-').reverse().join('/') : d || '');
 
-// Reprend les relevés de la dernière visite du point de vente choisi.
+// Rappel de la dernière visite du point de vente choisi (20/12/2026) : rien n'est prérempli, le merchandiser relève
+// tout comme dans Kobo ; la réponse précédente est affichée en petit sous chaque question (« dernière visite : Oui »,
+// « dernier : 250 F »).
 async function preremplir() {
   const { F, fiche } = E;
   const cle = clePdv(F, fiche.valeurs);
-  if (!cle || (fiche.prerempli && fiche.prerempli.magasin === cle)) return;
+  if (!cle || (fiche.rappel && fiche.rappel.magasin === cle)) return;
   const v = await derniereVisite(F, cle, fiche.id);
   if (!E || E.fiche !== fiche) return;
-  const saisies = Object.keys(fiche.confirme || {}).length > 0
-    || (!fiche.prerempli && F.champs.some(c => estRepris(c) && !vide(fiche.valeurs[c.n])));
-  if (saisies && !confirm(v
-    ? `Remplacer les réponses des rayons par la visite du ${dateFr(v.date)} de ce magasin ?`
-    : 'Aucune visite précédente pour ce magasin. Effacer les réponses des rayons ?')) return;
-  for (const c of F.champs) if (estRepris(c)) fiche.valeurs[c.n] = '';
-  fiche.confirme = {};
   fiche.prerempli = null;
+  fiche.confirme = {};
+  fiche.rappel = null;
   if (v) {
-    const champs = {};
-    for (const c of F.champs) {
-      if (estRepris(c) && !vide(v.valeurs[c.n])) { fiche.valeurs[c.n] = v.valeurs[c.n]; champs[c.n] = v.valeurs[c.n]; }
-    }
-    fiche.prerempli = { magasin: cle, date: v.date, par: v.par, source: v.source, champs };
+    const valeurs = {};
+    for (const c of F.champs) if (estRepris(c) && !vide(v.valeurs[c.n])) valeurs[c.n] = v.valeurs[c.n];
+    fiche.rappel = { magasin: cle, date: v.date, par: v.par, source: v.source, valeurs };
   }
   E.sansHistorique = !v;
-  for (const c of F.champs) if (estRepris(c)) synchroniserWidget(c.n);
+  majRappels();
   apresModification();
-  toast(v ? `Fiche préremplie avec la visite du ${dateFr(v.date)}` : 'Pas de visite précédente : saisie complète');
+  toast(v ? `Visite du ${dateFr(v.date)} rappelée sous chaque question` : 'Pas de visite précédente pour ce magasin');
 }
+
+function texteRappel(c, v) {
+  if (c.ouiNon) return `dernière visite : ${String(v) === String(c.vOui) ? 'Oui' : 'Non'}`;
+  if (c.t === 'select_one') return `dernière visite : ${libelle(E.F, c, v)}`;
+  return `dernier : ${v}${/^PRIX/i.test(c.l || '') ? ' F' : ''}`;
+}
+
+function majRappels() {
+  const r = E.fiche.rappel;
+  E.corps.querySelectorAll('[data-rappel]').forEach(el => {
+    const c = E.F.index[el.dataset.rappel], v = r && c ? r.valeurs[c.n] : undefined;
+    el.textContent = vide(v) ? '' : texteRappel(c, v);
+    el.hidden = vide(v);
+  });
+}
+const rappel = c => h('small', { class: 'rappel', 'data-rappel': c.n, hidden: true });
 
 // Une modification dans une marque vaut vérification de cette marque.
 function toucher(n) {
@@ -1080,11 +1101,12 @@ function rafraichir() {
   }
   const bandeau = E.corps.querySelector('.bandeau-repris');
   if (bandeau) {
-    const p = fiche.prerempli;
+    const p = fiche.rappel || fiche.prerempli;
     bandeau.hidden = !p && !E.sansHistorique;
-    bandeau.textContent = p
-      ? `Fiche préremplie avec la visite du ${dateFr(p.date)}${p.par ? ' (' + p.par + ')' : ''}. Dans chaque rayon, corrigez ce qui a changé ; touchez « ✓ Conforme » pour les marques identiques.`
-      : 'Aucune visite précédente connue pour ce magasin : saisie complète.';
+    bandeau.textContent = fiche.rappel
+      ? `Rappel de la visite du ${dateFr(p.date)}${p.par ? ' (' + p.par + ')' : ''} : la réponse précédente est affichée en petit sous chaque question. Relevez tout ce que vous voyez aujourd'hui.`
+      : p ? `Fiche préremplie avec la visite du ${dateFr(p.date)}${p.par ? ' (' + p.par + ')' : ''}. Dans chaque rayon, corrigez ce qui a changé ; touchez « ✓ Conforme » pour les marques identiques.`
+      : 'Aucune visite précédente connue pour ce magasin.';
   }
   const total = F.champs.filter(c => c.req && vis[c.n] && !TYPES_META.has(c.t)).length;
   const pct = total ? Math.round(100 * (total - manq.length) / total) : 100;
