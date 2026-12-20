@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.0.0';
+const VERSION_APP = '2.1.0';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -298,6 +298,9 @@ function ligneExport(F, fiche) {
     if (c.t === 'geopoint') {
       const p = String(brut || '').split(' ');
       ['latitude', 'longitude', 'altitude', 'precision'].forEach((x, i) => mettre(`_${titre}_${x}`, vide(p[i]) ? '' : Number(p[i])));
+      // Lieu de la position (vide si non trouvé : le serveur le complète à la réception)
+      const l = fiche.lieu && fiche.lieu.position === brut ? fiche.lieu : {};
+      LIEU.forEach(([k, col]) => mettre(col, l[k] || ''));
     }
     if (c.t === 'image') mettre(`${titre}_URL`, val);   // le serveur remplace le nom de la photo par son lien Drive
   }
@@ -768,12 +771,13 @@ async function ouvrirFiche(id, nouvelle = false) {
   const geo = F.champs.find(c => c.t === 'geopoint');
   // Brouillon rouvert : la localisation enregistrée est effacée et reprise sur place
   const brouillon = !nouvelle && fiche.statut === 'brouillon';
-  if (geo && brouillon && fiche.valeurs[geo.n]) { fiche.valeurs[geo.n] = ''; await DB.mettre(fiche); }
+  if (geo && brouillon && fiche.valeurs[geo.n]) { fiche.valeurs[geo.n] = ''; delete fiche.lieu; await DB.mettre(fiche); }
   const autres = (await DB.tout()).filter(f => f.id !== id && f.form === fiche.form);
   E = { F, fiche, etape: 0, blocs: {}, widgets: {}, montrerManquants: false, autres, vis: {} };
   history.pushState({ vue: 'fiche' }, '');
   construireEditeur();
   if (geo && (nouvelle || brouillon)) capturerGps(geo.n);
+  else if (geo && fiche.statut !== 'envoyee') chercherLieu();
 }
 
 /* ---------- Éditeur ---------- */
@@ -956,6 +960,11 @@ async function preremplir() {
   if (v) {
     const valeurs = {};
     for (const c of F.champs) if (estRepris(c) && !vide(v.valeurs[c.n])) valeurs[c.n] = v.valeurs[c.n];
+    for (const c of F.champs) {
+      if (!c.ouiNon || !vide(valeurs[c.n]) || !c.enfants.some(e => e.ouiNon)) continue;
+      const rep = c.enfants.filter(e => e.ouiNon).map(e => valeurs[e.n]);
+      if (rep.includes(c.vOui)) valeurs[c.n] = c.vOui; else if (rep.includes(c.vNon)) valeurs[c.n] = c.vNon;
+    }
     fiche.rappel = { magasin: cle, date: v.date, par: v.par, source: v.source, valeurs };
   }
   E.sansHistorique = !v;
@@ -1249,7 +1258,36 @@ function majGeo(n, el) {
     });
     if (proche) lignes.push(h('div', { class: 'avert' }, `Position identique à la fiche « ${resume(E.F, proche).titre} ». Le GPS n'a peut-être pas été actualisé : recapturez sur place.`));
   } else if (!E.gps) lignes.push(h('div', { class: 'discret' }, 'Aucune position enregistrée.'));
+  if (v) {
+    const l = E.fiche.lieu && E.fiche.lieu.position === v ? E.fiche.lieu : null;
+    lignes.push(l
+      ? h('div', { class: 'lieu' }, LIEU.map(([k, , lib]) => h('div', { class: 'lieu-ligne' }, h('span', { class: 'discret' }, lib), h('strong', {}, l[k] || '—'))))
+      : h('div', { class: 'discret' }, E.lieuEnCours ? 'Recherche de la région, du département, de la commune, du quartier et de l\'adresse…'
+        : 'Région, département, commune, quartier et adresse : complétés automatiquement à l\'envoi.'));
+  }
   etat.replaceChildren(...lignes);
+}
+
+// Lieu de la position, demandé au serveur (limites OSM de la région de Dakar, Google Maps, OpenStreetMap), comme les
+// applications AFFICHAGE et veille (20/12/2026). Sans réseau : le serveur le complète à la réception de la fiche.
+const LIEU = [['region', 'REGION', 'Région'], ['departement', 'DEPARTEMENT', 'Département'], ['commune', 'COMMUNE', 'Commune'],
+  ['quartier', 'QUARTIER', 'Quartier'], ['adresse', 'ADRESSE', 'Adresse']];
+async function chercherLieu() {
+  if (!E) return;
+  const geo = E.F.champs.find(c => c.t === 'geopoint');
+  const fiche = E.fiche, pos = geo && fiche.valeurs[geo.n], r = Reglages.lire();
+  if (!pos || !r.url || !navigator.onLine || (fiche.lieu && fiche.lieu.position === pos)) return;
+  E.lieuEnCours = true; synchroniserWidget(geo.n);
+  try {
+    const [lat, lon] = String(pos).split(' ').map(Number);
+    const j = await appelServeur(r.url, { action: 'localiser', jeton: r.jeton, lat, lon }, 30000);
+    if (j.ok && E && E.fiche === fiche && fiche.valeurs[geo.n] === pos) {
+      fiche.lieu = { position: pos };
+      LIEU.forEach(([k]) => { fiche.lieu[k] = j[k] || ''; });
+      apresModification();
+    }
+  } catch (e) { /* complété par le serveur à l'envoi */ }
+  if (E && E.fiche === fiche) { E.lieuEnCours = false; synchroniserWidget(geo.n); }
 }
 
 function distance(a1, o1, a2, o2) {
@@ -1271,7 +1309,7 @@ function capturerGps(n) {
     navigator.geolocation.clearWatch(id); clearTimeout(limite);
     if (!E || E.fiche.id !== ficheId) return;
     E.gps = null;
-    if (meilleur) definir(n, meilleur); else { synchroniserWidget(n); toast(msg || 'Position introuvable'); }
+    if (meilleur) { definir(n, meilleur); chercherLieu(); } else { synchroniserWidget(n); toast(msg || 'Position introuvable'); }
   };
   // maximumAge: 0 force une nouvelle mesure (évite les positions en cache constatées sous Kobo).
   const id = navigator.geolocation.watchPosition(p => {
