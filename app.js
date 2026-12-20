@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.4.0';
+const VERSION_APP = '2.5.0';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -319,6 +319,8 @@ function ligneExport(F, fiche) {
   }
   Object.entries({ _id: fiche.id, _uuid: fiche.id, _submission_time: fiche.finaliseLe || '', __version__: F.version || '',
     _soumis_le: fiche.finaliseLe || '', _appareil: fiche.appareil || '',
+    _prix_inhabituels: F.champs.filter(c => vis[c.n] && prixInhabituel(c, fiche.valeurs[c.n]))
+      .map(c => `${String(c.l).replace(/^PRIX\s+/i, '')} : ${fiche.valeurs[c.n]} F (${texteHabituel(c)})`).join(' ; '),
     ...(RAPPEL_ACTIF ? { _rappel_depuis: r ? r.date || '' : '', _identiques_rappel_pct: identiques } : {}) })
     .forEach(([k, v]) => mettre(k, v));
   return { entetes, ligne };
@@ -552,7 +554,7 @@ function formAvecListes(base, { produits, merchandisers, magasins } = {}) {
           const nq = reserver(e ? e.n : `${pre}_${n}`);
           return Object.assign(e ? brut(e.n) : { t: 'integer', l: `${pre} ${lib}` }, { n: nq, rel: `\${${n}} = 'oui'` });
         };
-        if (p.prix !== false) dansRayon.push(question('PRIX', enfant('PRIX')));
+        if (p.prix !== false) dansRayon.push(Object.assign(question('PRIX', enfant('PRIX')), p.prixMin ? { prixMin: p.prixMin } : {}, p.prixMax ? { prixMax: p.prixMax } : {}));
         if (p.facing !== false) {
           const q = question('FACING', enfant('FACING'));
           const nf = q.n;
@@ -580,17 +582,36 @@ async function appliquerListes() {
   const produits = (await DB.diversLire('produits')) || null;
   const listes = { produits: produits && produits.produits, merchandisers: ref.merchandisers, magasins: ref.magasins };
   const sig = JSON.stringify(listes);
-  if (sig === signatureListes) return false;
+  if (sig === signatureListes) { appliquerPrixRef(produits && produits.prix); return false; }
   const premiere = !signatureListes;
   signatureListes = sig;
   for (const cle in (window.FORMULAIRES || {})) FORMS[cle] = preparer(cle === 'gms' ? formAvecListes(window.FORMULAIRES[cle], listes) : window.FORMULAIRES[cle]);
+  appliquerPrixRef(produits && produits.prix);
   return !premiere;
 }
+
+/* Contrôle des prix à la saisie (21/12/2026) : prix habituel = médiane des 90 derniers jours calculée par le serveur
+   (à défaut historique Kobo) ; un prix plus de 3 fois au-dessus ou en dessous est signalé, et confirmé à « Terminer ».
+   PRIX MIN / PRIX MAX de l'onglet Produits remplacent ces bornes. */
+const ECART_PRIX_HABITUEL = 3;
+function appliquerPrixRef(ref) {
+  const F = FORMS.gms;
+  if (!F) return;
+  const parLib = (ref && ref.parLibelle) || {}, parNom = (ref && ref.parNom) || {};
+  for (const c of F.champs) {
+    if (!(c.t === 'integer' || c.t === 'decimal') || !/^PRIX /i.test(c.l || '')) continue;
+    const hab = parLib[c.l] || parNom[c.n] || null;
+    const min = c.prixMin || (hab ? Math.round(hab / ECART_PRIX_HABITUEL) : null), max = c.prixMax || (hab ? Math.round(hab * ECART_PRIX_HABITUEL) : null);
+    if (min || max) c.ref = { min, max, habituel: hab }; else delete c.ref;
+  }
+}
+const prixInhabituel = (c, v) => !!c.ref && !vide(v) && ((c.ref.min && Number(v) < c.ref.min) || (c.ref.max && Number(v) > c.ref.max));
+const texteHabituel = c => (c.ref.habituel ? `habituel : ${c.ref.habituel} F` : `attendu : ${[c.ref.min, c.ref.max].filter(Boolean).join(' à ')} F`);
 
 async function telechargerProduits(r) {
   try {
     const j = await appelServeur(r.url, { action: 'produits', jeton: r.jeton });
-    if (j.ok && Array.isArray(j.produits)) await DB.diversMettre('produits', { produits: j.produits, maj: maintenant() });
+    if (j.ok) await DB.diversMettre('produits', { produits: Array.isArray(j.produits) ? j.produits : null, prix: j.prix || null, maj: maintenant() });
   } catch (e) { /* liste précédente conservée */ }
 }
 
@@ -1070,8 +1091,9 @@ function miniNombre(c, long = false) {
   return h('label', { class: 'mini', 'data-n': c.n },
     h('span', { class: 'mini-lib' }, court),
     h('input', { type: 'text', inputmode: 'numeric', pattern: '[0-9]*', enterkeyhint: 'next', autocomplete: 'off', 'data-in': c.n, 'aria-label': c.l }),
-    info ? h('small', { class: 'mini-info' }, info) : null, rappel(c));
+    info ? h('small', { class: 'mini-info' }, info) : null, rappel(c), alertePrix(c));
 }
+const alertePrix = c => (/^PRIX /i.test(c.l || '') ? h('small', { class: 'prix-alerte', 'data-alerte': c.n, hidden: true }) : null);
 
 function champGenerique(c) {
   let w;
@@ -1095,7 +1117,7 @@ function champGenerique(c) {
   return h('div', { class: 'champ' + (c.refs ? ' total' : ''), 'data-n': c.n },
     h('span', { class: 'champ-lib' }, c.l || c.n, c.req ? h('span', { class: 'req', 'aria-hidden': 'true' }, ' *') : null),
     c.h && !c.plage ? h('small', { class: 'aide' }, c.h) : null,
-    w, somme, rappel(c));
+    w, somme, rappel(c), alertePrix(c));
 }
 
 /* Point de vente : une seule recherche au lieu de CANAL → ENSEIGNE → MAGASIN */
@@ -1272,6 +1294,14 @@ function rafraichir() {
     const v = fiche.valeurs[c.n];
     E.blocs[c.n].classList.toggle('hors', vis[c.n] && !vide(v) && (v < c.plage[0] || v > c.plage[1]));
   }
+  // Prix inhabituels
+  E.corps.querySelectorAll('[data-alerte]').forEach(el => {
+    const c = F.index[el.dataset.alerte], v = fiche.valeurs[el.dataset.alerte];
+    const hors = c && vis[c.n] && prixInhabituel(c, v);
+    el.hidden = !hors;
+    el.textContent = hors ? `Prix inhabituel (${texteHabituel(c)}) : vérifiez` : '';
+    el.closest('.mini, .champ')?.classList.toggle('hors', !!hors);
+  });
   // Aide au calcul des FACING TOTAL
   racineApp.querySelectorAll('[data-somme]').forEach(el => {
     const c = F.index[el.dataset.somme];
@@ -1556,6 +1586,18 @@ async function terminer() {
     toast(`${aVerif.size} marque(s) reprise(s) à vérifier : corrigez ou touchez « ✓ Conforme »`, 5000);
     return;
   }
+  const inhab = F.champs.filter(c => vis[c.n] && prixInhabituel(c, fiche.valeurs[c.n])
+    && (fiche.prixConfirmes || {})[c.n] !== String(fiche.valeurs[c.n]));
+  if (inhab.length) {
+    const liste = inhab.slice(0, 8).map(c => `• ${String(c.l).replace(/^PRIX\s+/i, '')} : ${fiche.valeurs[c.n]} F (${texteHabituel(c)})`).join('\n');
+    if (!confirm(`${inhab.length} prix inhabituel(s) :\n${liste}${inhab.length > 8 ? '\n…' : ''}\n\nOK = ces prix sont justes.\nAnnuler = corriger.`)) {
+      allerEtape(inhab[0].section);
+      const bloc = E.corps.querySelector(`[data-alerte="${inhab[0].n}"]`);
+      if (bloc) setTimeout(() => bloc.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
+      return;
+    }
+    fiche.prixConfirmes = Object.assign(fiche.prixConfirmes || {}, Object.fromEntries(inhab.map(c => [c.n, String(fiche.valeurs[c.n])])));
+  }
   fiche.valeurs.end = maintenant();
   fiche.statut = 'finalisee';
   fiche.finaliseLe = maintenant();
@@ -1592,13 +1634,18 @@ async function appelServeur(url, donnees, delai = 90000) {
 let envoiEnCours = false;
 // Supervision : le téléphone indique au serveur ses fiches en attente, sa version et l'état de son catalogue
 // (onglet « Appareils »). Une fiche bloquée sur un téléphone devient ainsi visible du responsable.
+function nomMerchAppareil(merchVeille) {
+  const code = ((Reglages.lire().memo || {}).gms || {}).NOM_MERCHANDISEUR, F = FORMS.gms;
+  if (code && F && F.index.NOM_MERCHANDISEUR) return libelle(F, F.index.NOM_MERCHANDISEUR, code);
+  return window.Veille && merchVeille ? Veille.nomMerch(merchVeille) : '';
+}
 async function signalerEtatAppareil(r) {
   if (!r.url || !navigator.onLine) return;
   try {
     const fiches = await DB.tout();
     const merch = ((Reglages.lire().memo || {})['veille-gms'] || {}).MERCH;
     await appelServeur(r.url, { action: 'etatAppareil', jeton: r.jeton, etat: {
-      APPAREIL: idAppareil(), MERCHANDISEUR: window.Veille && merch ? Veille.nomMerch(merch) : '', VERSION_APP,
+      APPAREIL: idAppareil(), MERCHANDISEUR: nomMerchAppareil(merch), VERSION_APP,
       BROUILLONS: fiches.filter(f => f.statut === 'brouillon').length, A_ENVOYER: fiches.filter(f => f.statut === 'finalisee').length,
       CATALOGUE_REFS: window.Recensement ? (await Recensement.catalogue()).length : '', CATALOGUE_MAJ: Reglages.lire().catalogueMaj || '',
     } });

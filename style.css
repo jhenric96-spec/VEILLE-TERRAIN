@@ -369,3 +369,7 @@ label.case.champ { flex-direction: row; }
 /* AUDIT GMS : rappel de la réponse de la dernière visite, sous chaque question */
 .rappel { display: block; font-size: .72rem; font-weight: 400; color: var(--discret); margin-top: 2px; }
 .rappel[hidden] { display: none; }
+
+/* Prix inhabituel (contrôle des prix, 21/12/2026) */
+.prix-alerte { display:block; font-size:.74rem; font-weight:600; color:#b45309; margin-top:2px }
+.prix-alerte[hidden] { display:none }
