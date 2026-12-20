@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.5.0';
+const VERSION_APP = '2.5.1';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -497,9 +497,12 @@ function formAvecListes(base, { produits, merchandisers, magasins } = {}) {
   const FB = preparer(base);
   const rayons = FB.sections.filter(s => !s.entete && s.champs.some(c => c.ouiNon));
   if (!rayons.length) return def;
-  const iDeb = base.champs.findIndex(c => c.n === rayons[0].champs[0].n);
+  // Positions cherchées dans def (et non base) : la liste des magasins a pu changer le nombre de questions de
+  // l'identification ; avec les positions de base, l'étape ÉQUIPEMENTS (frigos, can coolers) était coupée.
+  const iDeb = def.champs.findIndex(c => c.n === rayons[0].champs[0].n);
   const dernier = rayons[rayons.length - 1].champs.slice(-1)[0];
-  const iFin = base.champs.findIndex(c => c.n === dernier.n);
+  const iFin = def.champs.findIndex(c => c.n === dernier.n);
+  if (iDeb < 0 || iFin < iDeb) return def;
   const avant = def.champs.slice(0, iDeb), apres = def.champs.slice(iFin + 1);
   const pris = new Set(avant.concat(apres).map(c => c.n));
   const libre = voulu => { let n = voulu, k = 2; while (pris.has(n)) n = `${voulu}_${k++}`; pris.add(n); return n; };
