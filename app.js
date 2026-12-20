@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.2.0';
+const VERSION_APP = '2.3.0';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -172,7 +172,7 @@ function preparer(def) {
       const k = aide.match(/CONSEILL\w*\s*:?\s*(\d[\d\s.]*?)\s*F/i);
       if (k) c.conseil = nombre(k[1]);
     }
-    if (c.rel && /\bor\b/.test(c.rel)) c.refs = [...c.rel.matchAll(/\$\{(\w+)\}/g)].map(m => m[1]);
+    if (c.rel && (/\bor\b/.test(c.rel) || c.total)) c.refs = [...c.rel.matchAll(/\$\{(\w+)\}/g)].map(m => m[1]);
   });
   // Rattachement « produit → marque » : un champ affiché seulement si un OUI/NON vaut « oui ».
   champs.forEach(c => {
@@ -192,6 +192,11 @@ function preparer(def) {
   let cour = [], premierFermeur = null;
   reste.forEach((c, j) => {
     cour.push(c);
+    if (c.rayon !== undefined) {   // rayon indiqué par l'onglet Produits de la Sheet
+      const suiv = reste[j + 1];
+      if (!suiv || suiv.rayon !== c.rayon) { sections.push({ titre: c.rayon, champs: cour }); cour = []; }
+      return;
+    }
     if (estFermeur(c)) {
       premierFermeur = premierFermeur || c;
       const suiv = reste[j + 1];
@@ -415,6 +420,123 @@ async function telechargerHistorique({ force = false, silencieux = true } = {}) 
 
 const FORMS = {};
 for (const cle in (window.FORMULAIRES || {})) FORMS[cle] = preparer(window.FORMULAIRES[cle]);
+
+/* Listes tenues dans la Google Sheet (21/12/2026, Kobo abandonné) : onglet « Merchandisers » (CODE, NOM, ACTIF) pour la
+   question NOM MERCHANDISEUR, onglet « Produits » (RAYON, MARQUE, PRODUIT, PRIX, FACING, FACING TOTAL, ACTIF) pour les
+   rayons d'AUDIT GMS. Le questionnaire de forms/gms.js sert de squelette (identification, facings totaux, équipements) ;
+   les produits déjà connus gardent leurs noms internes, les colonnes de l'onglet AUDIT GMS restent les libellés. */
+const LISTE_OUI_NON = 'wz4id19';
+const cleLib = s => sansAccents(s).toUpperCase().replace(/\s+/g, ' ').trim();   // comparaison (sans accents)
+const libListe = s => String(s || '').replace(/\s+/g, ' ').trim().toUpperCase();   // libellé affiché (accents gardés)
+const nomTechnique = s => sansAccents(s).toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '') || 'PRODUIT';
+
+function formAvecListes(base, { produits, merchandisers } = {}) {
+  const def = JSON.parse(JSON.stringify(base));
+  const cm = def.champs.find(c => c.n === 'NOM_MERCHANDISEUR');
+  if (cm && merchandisers && merchandisers.length) def.listes[cm.liste] = merchandisers.map(m => [m.code, m.nom]);
+  const actifs = (produits || []).filter(p => p.actif !== false && p.produit && p.rayon);
+  if (!actifs.length || !def.listes[LISTE_OUI_NON]) return def;
+  const FB = preparer(base);
+  const rayons = FB.sections.filter(s => !s.entete && s.champs.some(c => c.ouiNon));
+  if (!rayons.length) return def;
+  const iDeb = base.champs.findIndex(c => c.n === rayons[0].champs[0].n);
+  const dernier = rayons[rayons.length - 1].champs.slice(-1)[0];
+  const iFin = base.champs.findIndex(c => c.n === dernier.n);
+  const avant = def.champs.slice(0, iDeb), apres = def.champs.slice(iFin + 1);
+  const pris = new Set(avant.concat(apres).map(c => c.n));
+  const libre = voulu => { let n = voulu, k = 2; while (pris.has(n)) n = `${voulu}_${k++}`; pris.add(n); return n; };
+  const reserver = n => (pris.has(n) ? libre(n) : (pris.add(n), n));
+  const ouiNon = (n, l, rel) => Object.assign({ n, t: 'select_one', l, req: 1, liste: LISTE_OUI_NON, app: 'horizontal' }, rel ? { rel } : {});
+  const champs = [];
+  for (const s of rayons) {
+    const anciens = s.champs;
+    const totaux = anciens.filter(c => c.refs && (c.t === 'integer' || c.t === 'decimal'));
+    const lignes = actifs.filter(p => cleLib(p.rayon) === cleLib(s.titre));
+    if (!lignes.length) continue;
+    const groupes = new Map();
+    for (const p of lignes) {
+      const k = cleLib(p.marque) || '\u0000' + cleLib(p.produit);
+      if (!groupes.has(k)) groupes.set(k, { marque: cleLib(p.marque), lib: libListe(p.marque), lignes: [] });
+      groupes.get(k).lignes.push(p);
+    }
+    const refs = new Map(totaux.map(t => [t.n, []]));
+    const totalDe = n => totaux.find(t => t.refs.includes(n));
+    const brut = n => JSON.parse(JSON.stringify(base.champs.find(c => c.n === n)));
+    const vus = new Set(), dansRayon = [];
+    for (const g of groupes.values()) {
+      let porte = null;
+      if (g.marque) {
+        // Groupe existant (« PRESENCE KIRENE », « PRESSEA 1L »…) : même nom, même libellé, même condition (ex. Auchan
+        // seulement) et ses propres questions (facing ou prix du groupe) ; sinon nouveau groupe « PRESENCE <MARQUE> »
+        const a = anciens.find(c => c.ouiNon && c.enfants.some(e => e.ouiNon) && cleLib(nomMarque(c.l)) === g.marque);
+        if (a) {
+          porte = reserver(a.n);
+          dansRayon.push(Object.assign(brut(a.n), { n: porte }));
+          for (const e of a.enfants.filter(x => !x.ouiNon)) {
+            const ne = reserver(e.n);
+            dansRayon.push(Object.assign(brut(e.n), { n: ne, rel: `\${${porte}} = 'oui'` }));
+            const t = totalDe(e.n);
+            if (t) refs.get(t.n).push(ne);
+          }
+        } else {
+          porte = reserver('GRP_' + nomTechnique(g.marque));
+          dansRayon.push(ouiNon(porte, 'PRESENCE ' + g.lib));
+        }
+      }
+      for (const p of g.lignes) {
+        const cle = cleLib(p.produit), lib = libListe(p.produit);
+        if (vus.has(cle)) continue;   // produit en double dans l'onglet : la première ligne compte
+        vus.add(cle);
+        const a = anciens.find(c => c.ouiNon && !c.enfants.some(e => e.ouiNon) && cleLib(c.l) === cle);
+        const n = reserver(a ? a.n : nomTechnique(lib));
+        dansRayon.push(ouiNon(n, a ? a.l : lib, porte && `\${${porte}} = 'oui'`));
+        const enfant = pre => a && a.enfants.find(e => !e.ouiNon && cleLib(e.l).startsWith(pre + ' '));
+        // Prix et facing déjà connus : question d'origine (libellé = colonne existante de l'onglet AUDIT GMS)
+        const question = (pre, e) => {
+          const nq = reserver(e ? e.n : `${pre}_${n}`);
+          return Object.assign(e ? brut(e.n) : { t: 'integer', l: `${pre} ${lib}` }, { n: nq, rel: `\${${n}} = 'oui'` });
+        };
+        if (p.prix !== false) dansRayon.push(question('PRIX', enfant('PRIX')));
+        if (p.facing !== false) {
+          const q = question('FACING', enfant('FACING'));
+          const nf = q.n;
+          dansRayon.push(q);
+          const t = totaux.find(x => cleLib(x.l) === cleLib(p.total)) || totaux[0];
+          if (t) refs.get(t.n).push(nf);
+        }
+      }
+    }
+    for (const t of totaux) {
+      const r = refs.get(t.n);
+      if (r.length) dansRayon.push({ n: reserver(t.n), t: t.t, l: t.l, rel: r.map(x => `\${${x}} >= 1`).join(' or '), total: 1 });
+    }
+    dansRayon.forEach(c => { c.rayon = s.titre; });
+    champs.push(...dansRayon);
+  }
+  def.champs = avant.concat(champs, apres);
+  return def;
+}
+
+// Applique les listes enregistrées sur l'appareil ; renvoie true si le questionnaire a changé
+let signatureListes = '';
+async function appliquerListes() {
+  const ref = (await DB.diversLire('referentiels')) || {};
+  const produits = (await DB.diversLire('produits')) || null;
+  const listes = { produits: produits && produits.produits, merchandisers: ref.merchandisers };
+  const sig = JSON.stringify(listes);
+  if (sig === signatureListes) return false;
+  const premiere = !signatureListes;
+  signatureListes = sig;
+  for (const cle in (window.FORMULAIRES || {})) FORMS[cle] = preparer(cle === 'gms' ? formAvecListes(window.FORMULAIRES[cle], listes) : window.FORMULAIRES[cle]);
+  return !premiere;
+}
+
+async function telechargerProduits(r) {
+  try {
+    const j = await appelServeur(r.url, { action: 'produits', jeton: r.jeton });
+    if (j.ok && Array.isArray(j.produits)) await DB.diversMettre('produits', { produits: j.produits, maj: maintenant() });
+  } catch (e) { /* liste précédente conservée */ }
+}
 
 const racineApp = document.getElementById('app');
 let E = null;              // fiche en cours d'édition
@@ -1470,6 +1592,8 @@ async function synchroniser({ silencieux = false, actualiser = false, envoiSeul 
   await telechargerHistorique();
   if (window.Recensement) await Recensement.telechargerCatalogue();
   if (window.Veille) { await Veille.telechargerReferentiels(); await Veille.telechargerHistorique({ force: actualiser }); }
+  await telechargerProduits(r);
+  if (await appliquerListes()) toast('Listes des produits et des merchandisers mises à jour');
   await signalerEtatAppareil(r);
   if (accueilAffiche()) afficherAccueil();
 }
@@ -1807,4 +1931,4 @@ async function importerDepuisAdresse() {
   toast('Import — ' + bilan.join(' · '), 6000);
 }
 
-restaurerConnexion().then(importerDepuisAdresse).then(afficherAccueil).then(importerConnexion).then(() => synchroniser({ silencieux: true, actualiser: true }));
+restaurerConnexion().then(appliquerListes).then(importerDepuisAdresse).then(afficherAccueil).then(importerConnexion).then(() => synchroniser({ silencieux: true, actualiser: true }));
