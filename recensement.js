@@ -7,6 +7,10 @@ const Recensement = (() => {
   // Catégories retirées de l'application pour l'instant (décision du 23/11/2026) : remettre la liste vide pour les réactiver.
   // Leurs références restent dans le catalogue ; elles ne sont plus relevées, ni proposées au recensement.
   const SUSPENDUES = ['BOISSON GAZEUSE'];
+  // Module ARCHIVÉ le 20/12/2026 : le recensement n'alimente plus la veille (nouvelle structure AUDIT GMS tirée du
+  // formulaire Kobo, voir structure/audit-gms.json). La carte n'est plus affichée ; les recensements déjà saisis
+  // restent envoyés, et le catalogue reste lu par la veille actuelle jusqu'à son remplacement.
+  const ARCHIVE = window.__RECENSEMENT_ACTIF !== true;   // les tests du module archivé le réactivent
   const CATEGORIES = ['EAU PLATE', 'EAU GAZEUSE', 'JUS 100%', 'JUS NECTAR', 'JUS BOISSON AUX FRUITS', 'LAIT BLANC', 'LAIT AROMATISE', 'BOISSON GAZEUSE', 'BOISSON ENERGISANTE']
     .filter(c => !SUSPENDUES.includes(c));
   const EMBALLAGES = ['PET', 'VERRE', 'CANETTE', 'BRIQUE', 'BRIQUETTE', 'BERLINGOT', 'SACHET', 'BONBONNE'];
@@ -265,6 +269,7 @@ const Recensement = (() => {
   }
 
   async function carte() {
+    if (ARCHIVE) return document.createDocumentFragment();
     const cat = await catalogue();
     const locales = await fiches();
     const dec = await decisions();
@@ -546,7 +551,7 @@ const Recensement = (() => {
     if (ev.state && ev.state.vue === 'recensement' && etat) setTimeout(() => ecranRecherche(), 0);
   });
 
-  return { SUSPENDUES, carte, nbAEnvoyer, envoyer, telechargerCatalogue, importerCatalogue, catalogue, nomSysteme, formatNormalise, etatPhoto, decisions,
+  return { SUSPENDUES, ARCHIVE, carte, nbAEnvoyer, envoyer, telechargerCatalogue, importerCatalogue, catalogue, nomSysteme, formatNormalise, etatPhoto, decisions,
     segmentFacing, SEGMENTS: SEGMENTS.map(s => ({ cat: s.cat, nom: s.nom })), miniatures, telechargerMiniatures, enregistrerMiniature,
     dateMajCatalogue, boutonActualiser };
 })();
