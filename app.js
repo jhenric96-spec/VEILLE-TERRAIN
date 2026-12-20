@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.3.0';
+const VERSION_APP = '2.4.0';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -430,10 +430,66 @@ const cleLib = s => sansAccents(s).toUpperCase().replace(/\s+/g, ' ').trim();   
 const libListe = s => String(s || '').replace(/\s+/g, ' ').trim().toUpperCase();   // libellé affiché (accents gardés)
 const nomTechnique = s => sansAccents(s).toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '') || 'PRODUIT';
 
-function formAvecListes(base, { produits, merchandisers } = {}) {
+// Recherche du point de vente (CANAL → ENSEIGNE → MAGASIN) reconstruite depuis l'onglet « Magasins » (21/12/2026).
+// Canaux, enseignes et magasins déjà connus gardent leurs codes et leurs questions (ENSEIGNE_SUPERMARCHE…), dont
+// dépendent des groupes de produits (ex. « Auchan seulement ») ; les nouveaux reçoivent un code tiré de leur nom.
+function remplacerMagasins(def, magasins) {
+  const iCanal = def.champs.findIndex(c => c.n === 'CANAL');
+  if (iCanal < 0) return;
+  const relDe = c => (c.rel || '').match(/^\s*\$\{(\w+)\}\s*=\s*'([^']*)'\s*$/);
+  // Cascade actuelle : champs de choix de l'identification qui dépendent (en chaîne) de CANAL
+  const casc = new Set(['CANAL']);
+  for (const c of def.champs) { const m = relDe(c); if (c.t === 'select_one' && m && casc.has(m[1])) casc.add(c.n); }
+  const anc = n => def.champs.find(c => c.n === n);
+  const enfantDe = (parent, code) => def.champs.find(c => casc.has(c.n) && (m => m && m[1] === parent && m[2] === code)(relDe(c)));
+  const codeConnu = (champ, lib) => { const l = champ && def.listes[champ.liste]; const x = l && l.find(o => cleLib(o[1]) === cleLib(lib)); return x && x[0]; };
+  const pris = new Set(def.champs.filter(c => !casc.has(c.n)).map(c => c.n));
+  const nom = voulu => { let n = voulu, k = 2; while (pris.has(n)) n = `${voulu}_${k++}`; pris.add(n); return n; };
+  const codeLibre = (liste, voulu) => { let c = voulu, k = 2; while (liste.some(o => o[0] === c)) c = `${voulu}_${k++}`; return c; };
+  const listes = {}, champs = [];
+  const champ = (ancien, voulu, l, rel) => {
+    const n = ancien ? (pris.add(ancien.n), ancien.n) : nom(voulu);
+    const c = Object.assign({}, ancien || { t: 'select_one', req: 1 }, { n, l, liste: 'casc_' + n }, rel ? { rel } : {});
+    if (!rel) delete c.rel;
+    listes[c.liste] = []; champs.push(c);
+    return c;
+  };
+  const canal = champ(anc('CANAL'), 'CANAL', 'CANAL');
+  const parCanal = new Map();
+  for (const m of magasins) {
+    const lc = libListe(m.canal), le = libListe(m.enseigne) || 'INDEPENDANTS', lm = libListe(m.magasin);
+    if (!lc || !lm) continue;
+    let C = parCanal.get(cleLib(lc));
+    if (!C) {
+      const code = codeConnu(anc('CANAL'), lc) || codeLibre(listes[canal.liste], nomTechnique(lc));
+      listes[canal.liste].push([code, lc]);
+      const ancE = enfantDe('CANAL', code);
+      C = { code, champ: champ(ancE, 'ENSEIGNE_' + nomTechnique(lc), 'ENSEIGNE', `\${CANAL} = '${code}'`), ancE, ens: new Map() };
+      parCanal.set(cleLib(lc), C);
+    }
+    let E = C.ens.get(cleLib(le));
+    if (!E) {
+      const code = codeConnu(C.ancE, le) || codeLibre(listes[C.champ.liste], nomTechnique(le).toLowerCase());
+      listes[C.champ.liste].push([code, le]);
+      const ancM = C.ancE && enfantDe(C.ancE.n, code);
+      E = { code, champ: champ(ancM, 'MAGASIN_' + nomTechnique(lc + ' ' + le), 'MAGASIN', `\${${C.champ.n}} = '${code}'`), ancM };
+      C.ens.set(cleLib(le), E);
+    }
+    const l = listes[E.champ.liste];
+    if (l.some(o => cleLib(o[1]) === cleLib(lm))) continue;   // magasin en double : la première ligne compte
+    l.push([codeConnu(E.ancM, lm) || codeLibre(l, nomTechnique(lm).toLowerCase()), lm]);
+  }
+  for (const k in listes) listes[k].sort((a, b) => a[1].localeCompare(b[1], 'fr'));
+  def.champs = def.champs.filter(c => !casc.has(c.n));
+  def.champs.splice(iCanal, 0, ...champs);
+  Object.assign(def.listes, listes);
+}
+
+function formAvecListes(base, { produits, merchandisers, magasins } = {}) {
   const def = JSON.parse(JSON.stringify(base));
   const cm = def.champs.find(c => c.n === 'NOM_MERCHANDISEUR');
   if (cm && merchandisers && merchandisers.length) def.listes[cm.liste] = merchandisers.map(m => [m.code, m.nom]);
+  if (magasins && magasins.length) remplacerMagasins(def, magasins);
   const actifs = (produits || []).filter(p => p.actif !== false && p.produit && p.rayon);
   if (!actifs.length || !def.listes[LISTE_OUI_NON]) return def;
   const FB = preparer(base);
@@ -522,7 +578,7 @@ let signatureListes = '';
 async function appliquerListes() {
   const ref = (await DB.diversLire('referentiels')) || {};
   const produits = (await DB.diversLire('produits')) || null;
-  const listes = { produits: produits && produits.produits, merchandisers: ref.merchandisers };
+  const listes = { produits: produits && produits.produits, merchandisers: ref.merchandisers, magasins: ref.magasins };
   const sig = JSON.stringify(listes);
   if (sig === signatureListes) return false;
   const premiere = !signatureListes;
@@ -586,7 +642,7 @@ async function afficherAccueil() {
     const rayons = F.sections.filter(s => !s.entete && s.champs.some(c => c.ouiNon)).length;
     main.append(h('section', { class: 'carte-form' },
       h('div', {}, h('h2', {}, F.titre),
-        h('p', { class: 'discret' }, cle === 'gms' ? `${rayons} rayons · questionnaire Kobo` : `${F.champs.length} questions · ${F.sections.length} étapes`)),
+        h('p', { class: 'discret' }, cle === 'gms' ? `${rayons} rayons · ${F.cascade ? F.cascade.options.length : 0} magasins` : `${F.champs.length} questions · ${F.sections.length} étapes`)),
       h('button', { class: 'btn primaire', onclick: () => nouvelleFiche(cle) }, cle === 'gms' ? '+ Nouvelle visite' : '+ Nouvelle fiche')));
   }
   if (!Object.keys(FORMS).length) main.append(h('p', {}, 'Aucun formulaire chargé.'));
@@ -1593,7 +1649,7 @@ async function synchroniser({ silencieux = false, actualiser = false, envoiSeul 
   if (window.Recensement) await Recensement.telechargerCatalogue();
   if (window.Veille) { await Veille.telechargerReferentiels(); await Veille.telechargerHistorique({ force: actualiser }); }
   await telechargerProduits(r);
-  if (await appliquerListes()) toast('Listes des produits et des merchandisers mises à jour');
+  if (await appliquerListes()) toast('Listes des magasins, produits et merchandisers mises à jour');
   await signalerEtatAppareil(r);
   if (accueilAffiche()) afficherAccueil();
 }
@@ -1679,44 +1735,21 @@ function canevasQr(texte, legende) {
   return cv;
 }
 
-// Magasins et merchandisers : onglets de la Google Sheet, créés une première fois à partir des listes Kobo.
+// Listes tenues dans la Google Sheet (21/12/2026) : magasins, produits, merchandisers
 function blocReferentiels(r) {
-  if (!r.url || !window.Veille) return null;
+  if (!r.url) return null;
   const etat = h('small', { class: 'aide' }, '…');
-  const majEtat = async () => {
-    const x = await DB.diversLire('referentiels');
-    etat.textContent = x && x.magasins && x.magasins.length
-      ? `Liste en service : Google Sheet — ${x.magasins.length} magasin(s) (${x.magasins.filter(m => m.lat).length} avec GPS), ${x.merchandisers.length} merchandiser(s).`
-      : 'Liste en service : ancien formulaire Kobo (onglets « Magasins » et « Merchandisers » pas encore créés).';
-  };
-  majEtat();
-  const resultat = h('div', { class: 'diagnostic', hidden: true });
-  const montrer = (ok, texte) => { resultat.hidden = false; resultat.className = 'diagnostic ' + (ok ? 'ok' : 'ko'); resultat.textContent = texte; };
+  (async () => {
+    const x = (await DB.diversLire('referentiels')) || {}, pr = await DB.diversLire('produits');
+    const n = l => (l && l.length) || 0;
+    etat.textContent = `Reçu de la Google Sheet : ${n(x.magasins)} magasin(s), ${n(pr && pr.produits && pr.produits.filter(p => p.actif !== false))} produit(s), `
+      + `${n(x.merchandisers)} merchandiser(s). Une liste vide = liste intégrée à l'application.`;
+  })();
   return h('div', { class: 'champ' },
-    h('span', { class: 'champ-lib' }, '🏬 Magasins et merchandisers'),
-    h('small', { class: 'aide' }, 'Gérés dans les onglets « Magasins » et « Merchandisers » de la Google Sheet : une ligne ajoutée = un magasin ou un '
-      + 'merchandiser de plus (le code se crée tout seul) ; ACTIF = NON le masque. LATITUDE / LONGITUDE permettent de signaler une visite '
-      + `saisie à plus de 300 m du magasin.`),
-    etat,
-    h('button', { class: 'btn', onclick: async ev => {
-      const b = ev.currentTarget; b.disabled = true; b.textContent = 'Envoi en cours…';
-      resultat.hidden = true;
-      try {
-        const res = await Veille.initialiserReferentiels();
-        const gps = res.gpsRemplis === undefined
-          ? ' Coordonnées GPS : mettez le script Google à jour (version 2.1) pour qu\'elles soient complétées automatiquement.'
-          : ` Coordonnées GPS complétées : ${res.gpsRemplis} magasin(s)` + (res.gpsManquants
-            ? ` ; ${res.gpsManquants} restent sans GPS. Si l'historique Kobo n'a pas encore été importé, importez-le ci-dessous (« Importer un fichier… ») puis recommencez ; `
-              + 'sinon, saisissez LATITUDE / LONGITUDE dans l\'onglet Magasins (Google Maps : clic droit sur le magasin > cliquer sur les coordonnées pour les copier).' : '.');
-        montrer(true, `✓ Onglets à jour dans la Google Sheet : ${res.magasins} magasin(s) et ${res.merchandisers} merchandiser(s) ajouté(s).${gps}`);
-      } catch (e) {
-        const msg = /Action inconnue/i.test(e.message) ? 'Le script Google déployé est une ancienne version : recollez la dernière version de Code.gs puis déployez une « Nouvelle version ».' : e.message;
-        montrer(false, '✗ ' + msg);
-      }
-      b.disabled = false; b.textContent = 'Créer / compléter les onglets depuis Kobo';
-      majEtat();
-    } }, 'Créer / compléter les onglets depuis Kobo'),
-    resultat);
+    h('span', { class: 'champ-lib' }, '🏬 Magasins, produits et merchandisers'),
+    h('small', { class: 'aide' }, 'Gérés dans les onglets « Magasins », « Produits » et « Merchandisers » de la Google Sheet : une ligne ajoutée = '
+      + 'un élément de plus, ACTIF = NON le retire. Les téléphones les reçoivent à chaque actualisation.'),
+    etat);
 }
 
 function blocQrConnexion(r) {
