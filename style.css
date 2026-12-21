@@ -144,7 +144,8 @@ hr { border: 0; border-top: 1px solid var(--bord); margin: 20px 0; }
 .champ.total { border-style: dashed; }
 .req { color: var(--manque); }
 .aide { color: var(--discret); font-size: .8rem; }
-.champ input[type="text"], .champ input[type="date"], .champ select, .recherche {
+.champ textarea { font: inherit; color: inherit; resize: vertical; }
+.champ input[type="text"], .champ input[type="date"], .champ select, .champ textarea, .recherche {
   width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--bord); border-radius: 8px; background: var(--fond);
 }
 .puces { display: flex; flex-wrap: wrap; gap: 6px; }

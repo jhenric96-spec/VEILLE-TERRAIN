@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.7.0';
+const VERSION_APP = '2.8.0';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -250,6 +250,7 @@ function visibilite(F, valeurs) {
   for (const c of F.champs) {
     let ok = c.parent ? vis[c.parent] : true;
     if (ok && c.relFn) { try { ok = !!c.relFn(v, sel); } catch (e) { ok = true; } }
+    if (ok && c.si) ok = c.si[1].includes(v(c.si[0]));   // ex. PV PACK : grossistes seulement (TRADI. - AUDIT)
     vis[c.n] = ok;
   }
   return vis;
@@ -275,7 +276,7 @@ function resume(F, fiche) {
   const ent = F.sections[0].champs.find(c => c.t === 'select_one' && !c.casc && !vide(fiche.valeurs[c.n]));
   const date = F.sections[0].champs.find(c => c.t === 'date');
   return {
-    titre: o ? o[o.length - 1][2] : 'Point de vente non choisi',
+    titre: o ? o[o.length - 1][2] : F.def.pdvChamp ? fiche.valeurs[F.def.pdvChamp] || 'Point de vente non renseigné' : 'Point de vente non choisi',
     detail: [date && fiche.valeurs[date.n], ent && libelle(F, ent, fiche.valeurs[ent.n])].filter(Boolean).join(' · '),
   };
 }
@@ -308,7 +309,9 @@ function ligneExport(F, fiche) {
   for (const c of F.champs) {
     if (c.t === 'note') continue;
     const titre = c.t === 'start' || c.t === 'end' ? c.n : (c.l || c.n);
-    const brut = vis[c.n] ? fiche.valeurs[c.n] : '';
+    // TRADI. - AUDIT : marque absente = tous ses produits à NON, comme dans l'export Kobo (une réponse par produit)
+    const marqueAbsente = F.def.absentParMarque && c.ouiNon && c.parent && vis[c.parent] && fiche.valeurs[c.parent] === F.index[c.parent].vNon;
+    const brut = vis[c.n] ? fiche.valeurs[c.n] : marqueAbsente ? c.vNon : '';
     let val = brut ?? '';
     if (!vide(brut)) {
       if (c.t === 'select_one') val = libelle(F, c, brut);
@@ -321,7 +324,8 @@ function ligneExport(F, fiche) {
       ['latitude', 'longitude', 'altitude', 'precision'].forEach((x, i) => mettre(`_${titre}_${x}`, vide(p[i]) ? '' : Number(p[i])));
       // Lieu de la position (vide si non trouvé : le serveur le complète à la réception)
       const l = fiche.lieu && fiche.lieu.position === brut ? fiche.lieu : {};
-      LIEU.forEach(([k, col]) => mettre(col, l[k] || ''));
+      // Une adresse saisie par le merchandiser (TRADI. - AUDIT) passe avant l'adresse trouvée automatiquement
+      LIEU.forEach(([k, col]) => { const q = F.champs.find(x => x.t === 'text' && x.l === col); mettre(col, (q && fiche.valeurs[q.n]) || l[k] || ''); });
     }
     if (c.t === 'image') mettre(`${titre}_URL`, val);   // le serveur remplace le nom de la photo par son lien Drive
   }
@@ -634,14 +638,62 @@ function formHoreca(base, { merchandisers, restaurants } = {}) {
   if (restaurants && restaurants.length) remplacerRestaurants(def, restaurants);
   return def;
 }
-const ADAPTER_LISTES = { gms: formAvecListes, horeca: formHoreca };
+
+/* TRADI. - AUDIT (21/12/2026) : étapes construites depuis l'onglet « Produits TRADI » de la Sheet (RAYON, MARQUE, PRODUIT,
+   PA, PV, PACK, ACTIF, bornes de prix), à défaut depuis la liste de départ du questionnaire. Marque renseignée = question
+   « marque présente ? » avant ses produits. PV … PACK n'est demandé qu'aux grossistes et demi-grossistes. */
+const TYPES_GROS = ['1_2_grossiste', 'grossiste'];
+function formTradi(base, { merchandisers, produitsTradi } = {}) {
+  const def = JSON.parse(JSON.stringify(base));
+  def.absentParMarque = true;
+  const cm = def.champs.find(c => c.n === 'NOM_MERCHANDISEUR');
+  if (cm && merchandisers && merchandisers.length) def.listes[cm.liste] = merchandisers.map(m => [m.code, m.nom]);
+  let actifs = (produitsTradi || []).filter(p => p.actif !== false && p.produit && p.rayon);
+  if (!actifs.length) actifs = def.produits;
+  const pris = new Set(def.champs.map(c => c.n));
+  const libre = voulu => { let n = voulu, k = 2; while (pris.has(n)) n = `${voulu}_${k++}`; pris.add(n); return n; };
+  const ouiNon = (n, l, rayon, porte) => Object.assign({ n, t: 'select_one', l, req: 1, liste: 'ouinon', rayon }, porte ? { rel: `\${${porte}} = 'oui'` } : {});
+  const rayons = new Map(), vus = new Set();
+  for (const p of actifs) {
+    const k = cleLib(p.rayon), cle = cleLib(p.produit);
+    if (vus.has(cle)) continue;   // produit en double dans l'onglet : la première ligne compte
+    vus.add(cle);
+    if (!rayons.has(k)) rayons.set(k, { titre: libListe(p.rayon), groupes: new Map() });
+    const g = rayons.get(k).groupes, m = cleLib(p.marque) || '\u0000' + cle;
+    if (!g.has(m)) g.set(m, { marque: libListe(p.marque), lignes: [] });
+    g.get(m).lignes.push(p);
+  }
+  const champs = [];
+  for (const { titre, groupes } of rayons.values()) {
+    for (const g of groupes.values()) {
+      const porte = g.marque ? libre('GRP_' + nomTechnique(titre + ' ' + g.marque)) : null;
+      if (porte) champs.push(ouiNon(porte, 'PRESENCE ' + g.marque, titre));
+      for (const p of g.lignes) {
+        const lib = libListe(p.produit), n = libre(nomTechnique(lib)), pack = p.pack !== false;
+        champs.push(ouiNon(n, lib, titre, porte));
+        const prix = (pre, suf, court, min, max) => champs.push(Object.assign({ n: libre(`${pre}_${n}${suf}`), t: 'integer', l: `${pre} ${lib}${suf.replace('_', ' ')}`,
+          court, rayon: titre, rel: `\${${n}} = 'oui'` }, min ? { prixMin: min } : {}, max ? { prixMax: max } : {}, suf ? { si: ['TYPE_PDV', TYPES_GROS] } : {}));
+        if (p.pa !== false) prix('PA', '', `Achat (${pack ? 'pack' : 'unité'})`, p.paMin, p.paMax);
+        if (p.pv !== false) prix('PV', '', 'Vente (unité)', p.pvMin, p.pvMax);
+        if (p.pv !== false && pack) prix('PV', '_PACK', 'Vente (pack)');
+      }
+    }
+  }
+  const fin = def.champs.findIndex(c => c.rayon !== undefined);
+  def.champs.splice(fin < 0 ? def.champs.length : fin, 0, ...champs);
+  def.nbProduits = vus.size;
+  return def;
+}
+const ADAPTER_LISTES = { gms: formAvecListes, horeca: formHoreca, tradi: formTradi };
+if (FORMS.tradi) FORMS.tradi = preparer(formTradi(window.FORMULAIRES.tradi));
 
 // Applique les listes enregistrées sur l'appareil ; renvoie true si le questionnaire a changé
 let signatureListes = '';
 async function appliquerListes() {
   const ref = (await DB.diversLire('referentiels')) || {};
   const produits = (await DB.diversLire('produits')) || null;
-  const listes = { produits: produits && produits.produits, merchandisers: ref.merchandisers, magasins: ref.magasins, restaurants: ref.restaurants };
+  const listes = { produits: produits && produits.produits, merchandisers: ref.merchandisers, magasins: ref.magasins, restaurants: ref.restaurants,
+    produitsTradi: produits && produits.tradi };
   const sig = JSON.stringify(listes);
   if (sig === signatureListes) { appliquerPrixRef(produits && produits.prix); return false; }
   const premiere = !signatureListes;
@@ -655,12 +707,11 @@ async function appliquerListes() {
    (à défaut historique Kobo) ; un prix plus de 3 fois au-dessus ou en dessous est signalé, et confirmé à « Terminer ».
    PRIX MIN / PRIX MAX de l'onglet Produits remplacent ces bornes. */
 const ECART_PRIX_HABITUEL = 3;
+const estPrix = c => (c.t === 'integer' || c.t === 'decimal') && /^(PRIX|PA|PV) /i.test(c.l || '');   // PA / PV : TRADI. - AUDIT
 function appliquerPrixRef(ref) {
-  const F = FORMS.gms;
-  if (!F) return;
   const parLib = (ref && ref.parLibelle) || {}, parNom = (ref && ref.parNom) || {};
-  for (const c of F.champs) {
-    if (!(c.t === 'integer' || c.t === 'decimal') || !/^PRIX /i.test(c.l || '')) continue;
+  for (const c of Object.values(FORMS).flatMap(F => F.champs)) {
+    if (!estPrix(c)) continue;
     const hab = parLib[c.l] || parNom[c.n] || null;
     const min = c.prixMin || (hab ? Math.round(hab / ECART_PRIX_HABITUEL) : null), max = c.prixMax || (hab ? Math.round(hab * ECART_PRIX_HABITUEL) : null);
     if (min || max) c.ref = { min, max, habituel: hab }; else delete c.ref;
@@ -672,7 +723,8 @@ const texteHabituel = c => (c.ref.habituel ? `habituel : ${c.ref.habituel} F` : 
 async function telechargerProduits(r) {
   try {
     const j = await appelServeur(r.url, { action: 'produits', jeton: r.jeton });
-    if (j.ok) await DB.diversMettre('produits', { produits: Array.isArray(j.produits) ? j.produits : null, prix: j.prix || null, maj: maintenant() });
+    if (j.ok) await DB.diversMettre('produits', { produits: Array.isArray(j.produits) ? j.produits : null,
+      tradi: Array.isArray(j.produitsTradi) ? j.produitsTradi : null, prix: j.prix || null, maj: maintenant() });
   } catch (e) { /* liste précédente conservée */ }
 }
 
@@ -724,10 +776,10 @@ async function afficherAccueil() {
     const rayons = F.sections.filter(s => !s.entete && s.champs.some(c => c.ouiNon)).length;
     main.append(h('section', { class: 'carte-form' },
       h('div', {}, h('h2', {}, F.titre),
-        h('p', { class: 'discret' }, cle === 'gms' ? `${rayons} rayons · ${F.cascade ? F.cascade.options.length : 0} magasins`
+        h('p', { class: 'discret' }, F.def.nbProduits ? `${rayons} rayons · ${F.def.nbProduits} produits` : cle === 'gms' ? `${rayons} rayons · ${F.cascade ? F.cascade.options.length : 0} magasins`
           : F.cascade ? `${F.sections.slice(1).map(s => s.titre.toLowerCase()).join(' · ')} · ${F.cascade.options.length} ${F.def.pdv || 'points de vente'}`
           : `${F.champs.length} questions · ${F.sections.length} étapes`)),
-      h('button', { class: 'btn primaire', onclick: () => nouvelleFiche(cle) }, F.cascade ? '+ Nouvelle visite' : '+ Nouvelle fiche')));
+      h('button', { class: 'btn primaire', onclick: () => nouvelleFiche(cle) }, F.cascade || F.def.pdvChamp ? '+ Nouvelle visite' : '+ Nouvelle fiche')));
   }
   if (!Object.keys(FORMS).length) main.append(h('p', {}, 'Aucun formulaire chargé.'));
   if (window.Recensement) main.append(await Recensement.carte());
@@ -1153,14 +1205,14 @@ function ligneProduit(c, marque) {
 }
 
 function miniNombre(c, long = false) {
-  const court = long ? c.l : /^PRIX/i.test(c.l) ? 'Prix' : /^FACING/i.test(c.l) ? 'Facing' : c.l;
+  const court = c.court || (long ? c.l : /^PRIX/i.test(c.l) ? 'Prix' : /^FACING/i.test(c.l) ? 'Facing' : c.l);
   const info = c.plage ? `${c.plage[0]}–${c.plage[1]} F` : c.conseil ? `cons. ${c.conseil} F` : '';
   return h('label', { class: 'mini', 'data-n': c.n },
     h('span', { class: 'mini-lib' }, court),
     h('input', { type: 'text', inputmode: 'numeric', pattern: '[0-9]*', enterkeyhint: 'next', autocomplete: 'off', 'data-in': c.n, 'aria-label': c.l }),
     info ? h('small', { class: 'mini-info' }, info) : null, rappel(c), alertePrix(c));
 }
-const alertePrix = c => (/^PRIX /i.test(c.l || '') ? h('small', { class: 'prix-alerte', 'data-alerte': c.n, hidden: true }) : null);
+const alertePrix = c => (estPrix(c) ? h('small', { class: 'prix-alerte', 'data-alerte': c.n, hidden: true }) : null);
 
 function champGenerique(c) {
   let w;
@@ -1178,6 +1230,8 @@ function champGenerique(c) {
     case 'geopoint': w = widgetGeo(c); break;
     case 'image': w = widgetPhoto(c); break;
     case 'note': w = null; break;
+    case 'text': if (c.app === 'multiline') { w = h('textarea', { 'data-in': c.n, rows: 3 }); break; }
+    // falls through
     default: w = h('input', { type: 'text', 'data-in': c.n });
   }
   const somme = c.refs && /FACING/i.test(c.l) ? h('small', { class: 'somme discret', 'data-somme': c.n }) : null;
@@ -1549,7 +1603,7 @@ async function surChangement(ev) {
 }
 
 function surTouche(ev) {
-  if (ev.key !== 'Enter' || !ev.target.dataset.in) return;
+  if (ev.key !== 'Enter' || !ev.target.dataset.in || ev.target.tagName === 'TEXTAREA') return;
   ev.preventDefault();
   const champs = [...E.corps.querySelectorAll(`.etape[data-etape="${E.etape}"] input[data-in]`)].filter(i => i.offsetParent);
   const i = champs.indexOf(ev.target);
@@ -1707,7 +1761,7 @@ async function terminer() {
   await DB.mettre(fiche);
   Reglages.maj(r => {
     r.memo = r.memo || {}; r.memo[F.cle] = r.memo[F.cle] || {};
-    for (const c of F.sections[0].champs) if (c.t === 'select_one' && !c.casc && !vide(fiche.valeurs[c.n])) r.memo[F.cle][c.n] = fiche.valeurs[c.n];
+    for (const c of F.sections[0].champs) if (c.t === 'select_one' && !c.casc && !c.sansMemo && !vide(fiche.valeurs[c.n])) r.memo[F.cle][c.n] = fiche.valeurs[c.n];
   });
   toast('Fiche terminée ✓');
   E = null;
@@ -1737,7 +1791,8 @@ let envoiEnCours = false;
 // Supervision : le téléphone indique au serveur ses fiches en attente, sa version et l'état de son catalogue
 // (onglet « Appareils »). Une fiche bloquée sur un téléphone devient ainsi visible du responsable.
 function nomMerchAppareil(merchVeille) {
-  const code = ((Reglages.lire().memo || {}).gms || {}).NOM_MERCHANDISEUR, F = FORMS.gms;
+  const memo = Reglages.lire().memo || {}, F = FORMS.gms;
+  const code = [memo.gms, memo.tradi, memo.horeca].map(m => m && m.NOM_MERCHANDISEUR).find(Boolean);
   if (code && F && F.index.NOM_MERCHANDISEUR) return libelle(F, F.index.NOM_MERCHANDISEUR, code);
   return window.Veille && merchVeille ? Veille.nomMerch(merchVeille) : '';
 }
@@ -1891,7 +1946,7 @@ function blocReferentiels(r) {
   (async () => {
     const x = (await DB.diversLire('referentiels')) || {}, pr = await DB.diversLire('produits');
     const n = l => (l && l.length) || 0;
-    etat.textContent = `Reçu de la Google Sheet : ${n(x.magasins)} magasin(s), ${n(x.restaurants)} restaurant(s), ${n(pr && pr.produits && pr.produits.filter(p => p.actif !== false))} produit(s), `
+    etat.textContent = `Reçu de la Google Sheet : ${n(x.magasins)} magasin(s), ${n(x.restaurants)} restaurant(s), ${n(pr && pr.produits && pr.produits.filter(p => p.actif !== false))} produit(s) GMS, ${n(pr && pr.tradi && pr.tradi.filter(p => p.actif !== false))} produit(s) TRADI, `
       + `${n(x.merchandisers)} merchandiser(s). Une liste vide = liste intégrée à l'application.`;
   })();
   return h('div', { class: 'champ' },
