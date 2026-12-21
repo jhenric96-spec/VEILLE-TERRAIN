@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.9.0';
+const VERSION_APP = '2.10.0';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -250,7 +250,7 @@ function visibilite(F, valeurs) {
   for (const c of F.champs) {
     let ok = c.parent ? vis[c.parent] : true;
     if (ok && c.relFn) { try { ok = !!c.relFn(v, sel); } catch (e) { ok = true; } }
-    if (ok && c.si) ok = c.si[1].includes(v(c.si[0]));   // ex. PV PACK : grossistes seulement (TRADI. - AUDIT)
+    if (ok && c.si) ok = c.si.every(([n, vals]) => vals.includes(v(n)));   // TRADI. - AUDIT : prix si audit avec prix, PV PACK chez les grossistes
     vis[c.n] = ok;
   }
   return vis;
@@ -273,11 +273,12 @@ function optionCascade(F, valeurs) {
 
 function resume(F, fiche) {
   const o = optionCascade(F, fiche.valeurs);
-  const ent = F.sections[0].champs.find(c => c.t === 'select_one' && !c.casc && !vide(fiche.valeurs[c.n]));
+  const ent = F.sections[0].champs.find(c => c.t === 'select_one' && !c.casc && !c.sansMemo && !vide(fiche.valeurs[c.n]));
+  const debut = F.def.choixDebut && F.index[F.def.choixDebut];
   const date = F.sections[0].champs.find(c => c.t === 'date');
   return {
     titre: o ? o[o.length - 1][2] : F.def.pdvChamp ? fiche.valeurs[F.def.pdvChamp] || 'Point de vente non renseigné' : 'Point de vente non choisi',
-    detail: [date && fiche.valeurs[date.n], ent && libelle(F, ent, fiche.valeurs[ent.n])].filter(Boolean).join(' · '),
+    detail: [date && fiche.valeurs[date.n], ent && libelle(F, ent, fiche.valeurs[ent.n]), debut && !vide(fiche.valeurs[debut.n]) && libelle(F, debut, fiche.valeurs[debut.n]).toLowerCase()].filter(Boolean).join(' · '),
   };
 }
 
@@ -647,6 +648,8 @@ function formHoreca(base, { merchandisers, restaurants } = {}) {
 /* TRADI. - AUDIT (21/12/2026) : étapes construites depuis l'onglet « Produits TRADI » de la Sheet (RAYON, MARQUE, PRODUIT,
    PA, PV, PACK, ACTIF, bornes de prix), à défaut depuis la liste de départ du questionnaire. Marque renseignée = question
    « marque présente ? » avant ses produits. PV … PACK n'est demandé qu'aux grossistes et demi-grossistes. */
+// Prix relevés tous les 3 mois : choix « avec prix / sans prix » à chaque nouvelle visite. Vide = fiche d'avant la 2.10.0, avec prix.
+const AUDIT_AVEC_PRIX = ['avec_prix', ''];
 const TYPES_GROS = ['1_2_grossiste', 'grossiste'];
 function formTradi(base, { merchandisers, produitsTradi } = {}) {
   const def = JSON.parse(JSON.stringify(base));
@@ -676,7 +679,7 @@ function formTradi(base, { merchandisers, produitsTradi } = {}) {
         const lib = libListe(p.produit), n = libre(nomTechnique(lib)), pack = p.pack !== false;
         champs.push(ouiNon(n, lib, titre, porte));
         const prix = (pre, suf, court, min, max) => champs.push(Object.assign({ n: libre(`${pre}_${n}${suf}`), t: 'integer', l: `${pre} ${lib}${suf.replace('_', ' ')}`,
-          court, rayon: titre, rel: `\${${n}} = 'oui'` }, min ? { prixMin: min } : {}, max ? { prixMax: max } : {}, suf ? { si: ['TYPE_PDV', TYPES_GROS] } : {}));
+          court, rayon: titre, rel: `\${${n}} = 'oui'` }, min ? { prixMin: min } : {}, max ? { prixMax: max } : {}, { si: [['TYPE_AUDIT', AUDIT_AVEC_PRIX]].concat(suf ? [['TYPE_PDV', TYPES_GROS]] : []) }));
         if (p.pa !== false) prix('PA', '', `Achat (${pack ? 'pack' : 'unité'})`, p.paMin, p.paMax);
         if (p.pv !== false) prix('PV', '', 'Vente (unité)', p.pvMin, p.pvMax);
         if (p.pv !== false && pack) prix('PV', '_PACK', 'Vente (pack)');
@@ -783,7 +786,7 @@ async function afficherAccueil() {
         h('p', { class: 'discret' }, F.def.nbProduits ? `${rayons} rayons · ${F.def.nbProduits} produits` : cle === 'gms' ? `${rayons} rayons · ${F.cascade ? F.cascade.options.length : 0} magasins`
           : F.cascade ? `${F.sections.slice(1).map(s => s.titre.toLowerCase()).join(' · ')} · ${F.cascade.options.length} ${F.def.pdv || 'points de vente'}`
           : `${F.champs.length} questions · ${F.sections.length} étapes`)),
-      h('button', { class: 'btn primaire', onclick: () => nouvelleFiche(cle) }, F.cascade || F.def.pdvChamp ? '+ Nouvelle visite' : '+ Nouvelle fiche')));
+      h('button', { class: 'btn primaire', onclick: () => demarrerFiche(cle) }, F.cascade || F.def.pdvChamp ? '+ Nouvelle visite' : '+ Nouvelle fiche')));
   }
   if (!Object.keys(FORMS).length) main.append(h('p', {}, 'Aucun formulaire chargé.'));
   if (window.Recensement) main.append(await Recensement.carte());
@@ -1074,13 +1077,26 @@ async function testerServeur() {
 
 /* ---------- Création / ouverture d'une fiche ---------- */
 
-async function nouvelleFiche(cle) {
+// Questionnaire avec un choix de départ (TRADI. - AUDIT : avec prix / sans prix) : demandé avant d'ouvrir la fiche
+function demarrerFiche(cle) {
+  const F = FORMS[cle], c = F.def.choixDebut && F.index[F.def.choixDebut];
+  if (!c) return nouvelleFiche(cle);
+  const fermer = () => voile.remove();
+  const voile = h('div', { class: 'voile', onclick: e => { if (e.target === voile) fermer(); } },
+    h('div', { class: 'feuille choix-debut', role: 'dialog', 'aria-label': F.titre },
+      h('h3', {}, F.titre),
+      F.listes[c.liste].map(([v, l]) => h('button', { type: 'button', class: 'btn primaire', onclick: () => { fermer(); nouvelleFiche(cle, { [c.n]: v }); } }, l)),
+      h('button', { type: 'button', class: 'btn', onclick: fermer }, 'Annuler')));
+  document.body.append(voile);
+}
+
+async function nouvelleFiche(cle, initiales = {}) {
   const F = FORMS[cle];
   const r = Reglages.lire();
   // Merchandiser déjà choisi dans un autre questionnaire (même liste « Merchandisers ») : repris aussi ici
   const memoAutres = Object.assign({}, ...Object.values(r.memo || {}).map(m => (m && m.NOM_MERCHANDISEUR ? { NOM_MERCHANDISEUR: m.NOM_MERCHANDISEUR } : {})));
   const memo = Object.assign(memoAutres, (r.memo || {})[cle] || {});
-  const valeurs = { start: maintenant() };
+  const valeurs = Object.assign({ start: maintenant() }, initiales);
   for (const c of F.sections[0].champs) {
     if (c.t === 'date') valeurs[c.n] = aujourdhui();
     else if (c.t === 'select_one' && !c.casc && memo[c.n]) valeurs[c.n] = memo[c.n];
@@ -1096,6 +1112,7 @@ async function ouvrirFiche(id, nouvelle = false) {
   const F = FORMS[fiche.form];
   // Date non affichée : une fiche commencée avant la 2.9.0 et sans date reçoit celle de sa création
   for (const c of F.sections[0].champs) if (c.t === 'date' && vide(fiche.valeurs[c.n])) fiche.valeurs[c.n] = (fiche.creeLe || maintenant()).slice(0, 10);
+  if (F.def.choixDebut && vide(fiche.valeurs[F.def.choixDebut])) fiche.valeurs[F.def.choixDebut] = F.listes[F.index[F.def.choixDebut].liste][0][0];
   const geo = F.champs.find(c => c.t === 'geopoint');
   // Brouillon rouvert : la localisation enregistrée est effacée et reprise sur place
   const brouillon = !nouvelle && fiche.statut === 'brouillon';

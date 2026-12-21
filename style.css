@@ -373,6 +373,7 @@ label.case.champ { flex-direction: row; }
   border-radius: 16px 16px 0 0; padding: 16px; display: flex; flex-direction: column; gap: 6px;
 }
 .feuille h3 { margin: 0 0 6px; }
+.choix-debut .btn { width: 100%; min-height: 52px; margin-top: 8px; }
 .sommaire-ligne {
   display: flex; justify-content: space-between; align-items: center; gap: 8px; text-align: left;
   min-height: 44px; padding: 8px 10px; border: 1px solid var(--bord); border-radius: 8px; background: var(--fond); cursor: pointer;
