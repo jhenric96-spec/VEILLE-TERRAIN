@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.8.1';
+const VERSION_APP = '2.9.0';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -330,8 +330,7 @@ function ligneExport(F, fiche) {
       ['latitude', 'longitude', 'altitude', 'precision'].forEach((x, i) => mettre(`_${titre}_${x}`, vide(p[i]) ? '' : Number(p[i])));
       // Lieu de la position (vide si non trouvé : le serveur le complète à la réception)
       const l = fiche.lieu && fiche.lieu.position === brut ? fiche.lieu : {};
-      // Une adresse saisie par le merchandiser (TRADI. - AUDIT) passe avant l'adresse trouvée automatiquement
-      LIEU.forEach(([k, col]) => { const q = F.champs.find(x => x.t === 'text' && x.l === col); mettre(col, (q && fiche.valeurs[q.n]) || l[k] || ''); });
+      LIEU.forEach(([k, col]) => mettre(col, l[k] || ''));
     }
     if (c.t === 'image') mettre(`${titre}_URL`, val);   // le serveur remplace le nom de la photo par son lien Drive
   }
@@ -1095,6 +1094,8 @@ async function ouvrirFiche(id, nouvelle = false) {
   const fiche = await DB.lire(id);
   fiche.confirme = fiche.confirme || {};
   const F = FORMS[fiche.form];
+  // Date non affichée : une fiche commencée avant la 2.9.0 et sans date reçoit celle de sa création
+  for (const c of F.sections[0].champs) if (c.t === 'date' && vide(fiche.valeurs[c.n])) fiche.valeurs[c.n] = (fiche.creeLe || maintenant()).slice(0, 10);
   const geo = F.champs.find(c => c.t === 'geopoint');
   // Brouillon rouvert : la localisation enregistrée est effacée et reprise sur place
   const brouillon = !nouvelle && fiche.statut === 'brouillon';
@@ -1174,6 +1175,7 @@ function construireSection(s) {
 }
 
 function noeud(c, marque) {
+  if (c.t === 'date') return null;   // date du jour enregistrée en arrière-plan (nouvelleFiche), colonne DATE de la Sheet
   if (c.casc) return c === E.F.cascade.racine ? widgetCascade(E.F.cascade) : null;
   if (c.ouiNon) return c.enfants.some(e => e.ouiNon) ? groupeMarque(c) : ligneProduit(c, marque);
   return champGenerique(c);
@@ -1224,14 +1226,14 @@ function champGenerique(c) {
   const choix = E.F.listes[c.liste] || [];
   switch (c.t) {
     case 'select_one':
-      w = choix.length <= 8
+      // Identification (merchandiser, type de point de vente) : liste déroulante ; ailleurs, boutons s'il y a peu de choix
+      w = c.section > 0 && choix.length <= 8
         ? h('div', { class: 'puces', 'data-ch': c.n }, choix.map(([v, l]) => h('button', { type: 'button', 'data-v': v }, l)))
         : h('select', { 'data-in': c.n }, h('option', { value: '' }, '— Choisir —'), choix.map(([v, l]) => h('option', { value: v }, l)));
       break;
     case 'integer': case 'decimal':
       w = h('input', { type: 'text', inputmode: c.t === 'integer' ? 'numeric' : 'decimal', enterkeyhint: 'next', autocomplete: 'off', 'data-in': c.n });
       break;
-    case 'date': w = h('input', { type: 'date', 'data-in': c.n }); break;
     case 'geopoint': w = widgetGeo(c); break;
     case 'image': w = widgetPhoto(c); break;
     case 'note': w = null; break;
@@ -1246,24 +1248,39 @@ function champGenerique(c) {
     w, somme, rappel(c), alertePrix(c));
 }
 
-/* Point de vente : une seule recherche au lieu de CANAL → ENSEIGNE → MAGASIN */
+/* Point de vente : liste déroulante (fermée par défaut) avec la recherche toujours en tête, au lieu de CANAL → ENSEIGNE → MAGASIN */
 function widgetCascade(K) {
-  const recherche = h('input', { type: 'search', placeholder: 'Rechercher (ex. auchan mermoz, shell, edk…)', class: 'recherche', autocomplete: 'off' });
+  const nom = K.titre.toLowerCase();
+  const recherche = h('input', { type: 'search', placeholder: `Rechercher un ${nom}…`, 'aria-label': `Rechercher un ${nom}`, class: 'recherche', autocomplete: 'off' });
   const liste = h('div', { class: 'casc-liste' });
-  const choisi = h('div', { class: 'casc-choisi' });
+  const panneau = h('div', { class: 'casc-panneau', hidden: true }, recherche, liste);
+  const ouvrir = h('button', { type: 'button', class: 'casc-ouvrir', 'aria-expanded': 'false' });
   const bloc = h('div', { class: 'champ cascade', 'data-n': K.racine.n, 'data-casc': K.racine.n },
-    h('span', { class: 'champ-lib' }, K.titre, h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), choisi, recherche, liste);
+    h('span', { class: 'champ-lib' }, K.titre, h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), ouvrir, panneau);
   const remplir = () => {
     const mots = sansAccents(recherche.value).split(/\s+/).filter(Boolean);
     const res = K.options.filter(o => mots.every(m => o.cle.includes(m)));
-    liste.replaceChildren(...res.slice(0, 80).map(o => h('button', { type: 'button', class: 'casc-option', onclick: () => choisirCascade(K, o) },
+    const actuel = optionCascade(E.F, E.fiche.valeurs);
+    liste.replaceChildren(...res.map(o => h('button', { type: 'button', class: 'casc-option' + (o === actuel ? ' actif' : ''), onclick: () => { basculer(false); choisirCascade(K, o); } },
       h('strong', {}, o[o.length - 1][2]), h('small', {}, o.slice(0, -1).map(p => p[2]).join(' › ')))));
-    if (res.length > 80) liste.append(h('p', { class: 'discret' }, `${res.length - 80} autres… affinez la recherche.`));
-    if (!res.length) liste.append(h('p', { class: 'discret' }, 'Aucun point de vente trouvé.'));
+    if (!res.length) liste.append(h('p', { class: 'discret' }, `Aucun ${nom} trouvé.`));
   };
+  const basculer = ouvert => {
+    panneau.hidden = !ouvert;
+    ouvrir.setAttribute('aria-expanded', String(ouvert));
+    if (!ouvert) return;
+    recherche.value = '';
+    remplir();
+    const a = liste.querySelector('.actif');
+    liste.scrollTop = a ? a.offsetTop - liste.offsetTop - 60 : 0;
+  };
+  ouvrir.addEventListener('click', () => basculer(panneau.hidden));
   recherche.addEventListener('input', remplir);
-  bloc._remplir = remplir;
-  bloc._elements = { recherche, liste, choisi };
+  bloc._afficher = () => {
+    const o = optionCascade(E.F, E.fiche.valeurs);
+    ouvrir.replaceChildren(o ? h('span', {}, h('strong', {}, o[o.length - 1][2]), h('small', { class: 'discret' }, o.slice(0, -1).map(p => p[2]).join(' › ')))
+      : h('span', {}, '— Choisir —'));
+  };
   return bloc;
 }
 
@@ -1370,16 +1387,7 @@ function synchroniserWidget(n) {
         ? [h('img', { src: data, alt: 'Photo' }), h('button', { type: 'button', class: 'btn petit danger', 'data-action': 'suppr-photo', 'data-cible': n }, 'Retirer')]
         : v ? [h('span', { class: 'discret' }, v)] : []));
     } else if (el.dataset.casc) {
-      const o = optionCascade(E.F, E.fiche.valeurs);
-      const { recherche, liste, choisi } = el._elements;
-      if (o) {
-        choisi.replaceChildren(h('div', {}, h('strong', {}, o[o.length - 1][2]), h('small', { class: 'discret' }, o.slice(0, -1).map(p => p[2]).join(' › '))),
-          h('button', { type: 'button', class: 'btn petit', onclick: () => { choisi.hidden = true; recherche.hidden = false; liste.hidden = false; recherche.focus(); } }, 'Changer'));
-        choisi.hidden = false; recherche.hidden = true; liste.hidden = true;
-      } else {
-        choisi.hidden = true; recherche.hidden = false; liste.hidden = false;
-        if (!liste.children.length) el._remplir();
-      }
+      el._afficher();
     }
   }
 }
@@ -1595,7 +1603,7 @@ function surSaisie(ev) {
 
 async function surChangement(ev) {
   const t = ev.target;
-  if (t.tagName === 'SELECT' || t.type === 'date') { definir(t.dataset.in, t.value); return; }
+  if (t.tagName === 'SELECT') { definir(t.dataset.in, t.value); return; }
   if (t.dataset.fichier && t.files && t.files[0]) {
     const n = t.dataset.fichier;
     try {

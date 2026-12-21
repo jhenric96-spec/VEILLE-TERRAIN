@@ -145,7 +145,7 @@ hr { border: 0; border-top: 1px solid var(--bord); margin: 20px 0; }
 .req { color: var(--manque); }
 .aide { color: var(--discret); font-size: .8rem; }
 .champ textarea { font: inherit; color: inherit; resize: vertical; }
-.champ input[type="text"], .champ input[type="date"], .champ select, .champ textarea, .recherche {
+.champ input[type="text"], .champ select, .champ textarea, .recherche {
   width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid var(--bord); border-radius: 8px; background: var(--fond);
 }
 .puces { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -342,6 +342,17 @@ label.case.champ { flex-direction: row; }
   padding: 10px 12px; border: 1px solid var(--bord); border-radius: 8px; background: var(--fond); cursor: pointer;
 }
 .casc-option small { color: var(--discret); }
+.casc-option.actif { border-color: var(--primaire); box-shadow: inset 4px 0 0 var(--primaire); }
+.casc-ouvrir {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 8px 10px; text-align: left;
+  border: 1px solid var(--bord); border-radius: 8px; background: var(--fond); color: inherit; font: inherit; cursor: pointer;
+}
+.casc-ouvrir > span { display: flex; flex-direction: column; min-width: 0; }
+.casc-ouvrir::after { content: '▾'; flex-shrink: 0; color: var(--discret); }
+.casc-ouvrir[aria-expanded="true"] { border-color: var(--primaire); }
+.casc-ouvrir[aria-expanded="true"]::after { content: '▴'; }
+.casc-panneau { display: flex; flex-direction: column; gap: 6px; }
+.casc-panneau[hidden] { display: none; }
 
 /* GPS et photos */
 .geo { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
