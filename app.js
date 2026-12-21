@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.10.1';
+const VERSION_APP = '2.10.2';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -451,7 +451,7 @@ const FORMS = {};
 for (const cle in (window.FORMULAIRES || {})) FORMS[cle] = preparer(window.FORMULAIRES[cle]);
 
 /* Listes tenues dans la Google Sheet (21/12/2026, Kobo abandonné) : onglet « Merchandisers » (CODE, NOM, ACTIF) pour la
-   question NOM MERCHANDISEUR, onglet « Produits » (RAYON, MARQUE, PRODUIT, PRIX, FACING, FACING TOTAL, ACTIF) pour les
+   question NOM MERCHANDISEUR, onglet « Produits GMS » (RAYON, MARQUE, PRODUIT, PRIX, FACING, FACING TOTAL, ACTIF) pour les
    rayons de GMS - AUDIT. Le questionnaire de forms/gms.js sert de squelette (identification, facings totaux, équipements) ;
    les produits déjà connus gardent leurs noms internes, les colonnes de l'onglet GMS - AUDIT restent les libellés. */
 const LISTE_OUI_NON = 'wz4id19';
@@ -1984,7 +1984,7 @@ function blocReferentiels(r) {
   })();
   return h('div', { class: 'champ' },
     h('span', { class: 'champ-lib' }, '🏬 Magasins, produits et merchandisers'),
-    h('small', { class: 'aide' }, 'Gérés dans les onglets « Magasins », « Produits » et « Merchandisers » de la Google Sheet : une ligne ajoutée = '
+    h('small', { class: 'aide' }, 'Gérés dans les onglets « Magasins », « Produits GMS », « Produits TRADI » et « Merchandisers » de la Google Sheet : une ligne ajoutée = '
       + 'un élément de plus, ACTIF = NON le retire. Les téléphones les reçoivent à chaque actualisation.'),
     etat);
 }
