@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.12.1';
+const VERSION_APP = '2.12.2';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -136,7 +136,7 @@ function construireCascade(entete, listes) {
     const m = c.rel && c.rel.match(/^\s*\$\{(\w+)\}\s*=\s*'([^']*)'\s*$/);
     if (m && parNom[m[1]]) { c.cParent = m[1]; c.cVal = m[2]; }
   });
-  // Liste unique avec recherche (TRADI. - AUDIT FRIGOS) : points de vente rangés par région, département, commune, quartier
+  // Liste unique avec recherche (TRADI. - FRIGOS) : points de vente rangés par région, département, commune, quartier
   const seule = sels.find(c => c.recherche);
   if (seule) {
     const options = (listes[seule.liste] || []).map(([code, lib, chemin, tel]) => {
@@ -198,7 +198,7 @@ function preparer(def) {
   });
 
   // Découpage en étapes : identification, puis un rayon par groupe de « FACING TOTAL ».
-  // (une question marquée « rayon » ouvre aussi une étape : HORECA - AUDIT n'a pas de question Oui/Non)
+  // (une question marquée « rayon » ouvre aussi une étape : HORECA - FRIGOS n'a pas de question Oui/Non)
   const debut = champs.findIndex(c => c.ouiNon || c.rayon !== undefined);
   const k = debut < 0 ? champs.length : debut;
   const entete = champs.slice(0, k).filter(c => !TYPES_META.has(c.t));
@@ -628,7 +628,7 @@ function formAvecListes(base, { produits, merchandisers, magasins } = {}) {
   return def;
 }
 
-/* HORECA - AUDIT (21/12/2026) : merchandisers de l'onglet « Merchandisers » et recherche ENSEIGNE → RESTAURANT
+/* HORECA - FRIGOS (21/12/2026) : merchandisers de l'onglet « Merchandisers » et recherche ENSEIGNE → RESTAURANT
    reconstruite depuis l'onglet « Restaurants » de la Sheet (le questionnaire contient la liste de départ, issue de Kobo). */
 function remplacerRestaurants(def, restaurants) {
   const iE = def.champs.findIndex(c => c.n === 'ENSEIGNE');
@@ -674,7 +674,7 @@ function formHoreca(base, { merchandisers, restaurants } = {}) {
 // Prix relevés tous les 3 mois : choix « avec prix / sans prix » à chaque nouvelle visite. Vide = fiche d'avant la 2.10.0, avec prix.
 const AUDIT_AVEC_PRIX = ['avec_prix', ''];
 const TYPES_GROS = ['1_2_grossiste', 'grossiste'];
-// Points de vente de l'onglet « Points de vente TRADI », communs à TRADI. - AUDIT et TRADI. - AUDIT FRIGOS
+// Points de vente de l'onglet « Points de vente TRADI », communs à TRADI. - AUDIT et TRADI. - FRIGOS
 const listePdvTradi = pdv => (pdv || []).map(p => [p.code, libListe(p.nom), [p.region, p.departement, p.commune, p.quartier], p.tel]);
 function formTradi(base, { merchandisers, produitsTradi, pdvTradi } = {}) {
   const def = JSON.parse(JSON.stringify(base));
@@ -717,7 +717,7 @@ function formTradi(base, { merchandisers, produitsTradi, pdvTradi } = {}) {
   def.nbProduits = vus.size;
   return def;
 }
-/* TRADI. - AUDIT FRIGOS (21/12/2026) : points de vente de l'onglet « Points de vente TRADI ». Le fichier du questionnaire n'en
+/* TRADI. - FRIGOS (21/12/2026) : points de vente de l'onglet « Points de vente TRADI ». Le fichier du questionnaire n'en
    contient aucun (noms et téléphones de boutiquiers, dépôt public) : la liste vient toujours du serveur. */
 function formTradiFrigos(base, { merchandisers, pdvTradi } = {}) {
   const def = JSON.parse(JSON.stringify(base));
