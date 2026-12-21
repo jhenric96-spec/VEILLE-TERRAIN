@@ -100,6 +100,9 @@ main { max-width: 760px; margin: 0 auto; padding: 12px 16px 24px; }
 .carte-form h2 { margin: 0 0 2px; font-size: 1.15rem; }
 .carte-actions { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
 .carte-form p { margin: 0; }
+/* Bouton toujours à droite, même quand le titre est long (il passe alors sur deux lignes) */
+.carte-form.une-ligne { flex-wrap: nowrap; }
+.carte-form > .btn { flex: none; white-space: nowrap; }
 .onglets { display: flex; gap: 4px; background: var(--surface); border: 1px solid var(--bord); border-radius: var(--rayon); padding: 4px; }
 .onglets button { flex: 1; border: 0; background: none; padding: 8px 4px; border-radius: 8px; cursor: pointer; font-size: .9rem; min-height: 40px; }
 .onglets button.actif { background: var(--primaire); color: var(--primaire-texte); font-weight: 600; }

@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.12.0';
+const VERSION_APP = '2.12.1';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -816,10 +816,10 @@ async function afficherAccueil() {
     const F = FORMS[cle];
     if (veilleActive && cle === 'gms') continue;
     const rayons = F.sections.filter(s => !s.entete && s.champs.some(c => c.ouiNon)).length;
-    main.append(h('section', { class: 'carte-form' },
+    main.append(h('section', { class: 'carte-form une-ligne' },
       h('div', {}, h('h2', {}, F.titre),
         h('p', { class: 'discret' }, F.def.nbProduits ? `${rayons} rayons · ${F.def.nbProduits} produits` : cle === 'gms' ? `${rayons} rayons · ${F.cascade ? F.cascade.options.length : 0} magasins`
-          : F.cascade ? `${F.sections.slice(1).map(s => s.titre.toLowerCase()).join(' · ')} · ${F.cascade.options.length} ${F.def.pdv || 'points de vente'}`
+          : F.cascade ? `${F.cascade.options.length} ${F.def.pdv || 'points de vente'}`
           : `${F.champs.length} questions · ${F.sections.length} étapes`)),
       h('button', { class: 'btn primaire', onclick: () => demarrerFiche(cle) }, F.cascade || F.def.pdvChamp ? '+ Nouvelle visite' : '+ Nouvelle fiche')));
   }
