@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.10.0';
+const VERSION_APP = '2.10.1';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -182,7 +182,7 @@ function preparer(def) {
   });
 
   // Découpage en étapes : identification, puis un rayon par groupe de « FACING TOTAL ».
-  // (une question marquée « rayon » ouvre aussi une étape : HORECA - AUDIT FRIGOS n'a pas de question Oui/Non)
+  // (une question marquée « rayon » ouvre aussi une étape : HORECA - AUDIT n'a pas de question Oui/Non)
   const debut = champs.findIndex(c => c.ouiNon || c.rayon !== undefined);
   const k = debut < 0 ? champs.length : debut;
   const entete = champs.slice(0, k).filter(c => !TYPES_META.has(c.t));
@@ -301,7 +301,7 @@ function ecartAvantApres(F, fiche, vis) {
 // (KIRENE 33CL, PRIX KIRENE 33CL…), colonnes GPS et photos (_URL) comme Kobo, colonnes techniques en fin de ligne.
 // Les historiques Kobo et application se raccordent ainsi sans retraitement. Les questions de même libellé
 // (ENSEIGNE, MAGASIN : une par canal ou enseigne dans Kobo) sont regroupées en une seule colonne.
-// Marque absente (NON) = tous ses produits absents (NON), AUDIT GMS et TRADI. - AUDIT. Calculé et non enregistré dans la fiche :
+// Marque absente (NON) = tous ses produits absents (NON), GMS - AUDIT et TRADI. - AUDIT. Calculé et non enregistré dans la fiche :
 // si la marque repasse à « Oui » après une erreur, les réponses déjà données reviennent et les autres restent à remplir.
 function produitMarqueAbsente(F, valeurs, vis, c) {
   if (!c.ouiNon) return false;
@@ -361,7 +361,7 @@ function ligneExport(F, fiche) {
 function normaliser(F, brut, libelles) {
   const valeurs = {};
   for (const c of F.champs) {
-    // Feuille AUDIT GMS : colonnes nommées par libellé ; historique Kobo : par nom de question
+    // Feuille GMS - AUDIT : colonnes nommées par libellé ; historique Kobo : par nom de question
     const v = brut[c.n] !== undefined ? brut[c.n] : libelles && c.l ? brut[c.l] : undefined;
     if (vide(v)) continue;
     if (c.t === 'select_one') {
@@ -452,8 +452,8 @@ for (const cle in (window.FORMULAIRES || {})) FORMS[cle] = preparer(window.FORMU
 
 /* Listes tenues dans la Google Sheet (21/12/2026, Kobo abandonné) : onglet « Merchandisers » (CODE, NOM, ACTIF) pour la
    question NOM MERCHANDISEUR, onglet « Produits » (RAYON, MARQUE, PRODUIT, PRIX, FACING, FACING TOTAL, ACTIF) pour les
-   rayons d'AUDIT GMS. Le questionnaire de forms/gms.js sert de squelette (identification, facings totaux, équipements) ;
-   les produits déjà connus gardent leurs noms internes, les colonnes de l'onglet AUDIT GMS restent les libellés. */
+   rayons de GMS - AUDIT. Le questionnaire de forms/gms.js sert de squelette (identification, facings totaux, équipements) ;
+   les produits déjà connus gardent leurs noms internes, les colonnes de l'onglet GMS - AUDIT restent les libellés. */
 const LISTE_OUI_NON = 'wz4id19';
 const cleLib = s => sansAccents(s).toUpperCase().replace(/\s+/g, ' ').trim();   // comparaison (sans accents)
 const libListe = s => String(s || '').replace(/\s+/g, ' ').trim().toUpperCase();   // libellé affiché (accents gardés)
@@ -579,7 +579,7 @@ function formAvecListes(base, { produits, merchandisers, magasins } = {}) {
         const n = reserver(a ? a.n : nomTechnique(lib));
         dansRayon.push(ouiNon(n, a ? a.l : lib, porte && `\${${porte}} = 'oui'`));
         const enfant = pre => a && a.enfants.find(e => !e.ouiNon && cleLib(e.l).startsWith(pre + ' '));
-        // Prix et facing déjà connus : question d'origine (libellé = colonne existante de l'onglet AUDIT GMS)
+        // Prix et facing déjà connus : question d'origine (libellé = colonne existante de l'onglet GMS - AUDIT)
         const question = (pre, e) => {
           const nq = reserver(e ? e.n : `${pre}_${n}`);
           return Object.assign(e ? brut(e.n) : { t: 'integer', l: `${pre} ${lib}` }, { n: nq, rel: `\${${n}} = 'oui'` });
@@ -605,7 +605,7 @@ function formAvecListes(base, { produits, merchandisers, magasins } = {}) {
   return def;
 }
 
-/* HORECA - AUDIT FRIGOS (21/12/2026) : merchandisers de l'onglet « Merchandisers » et recherche ENSEIGNE → RESTAURANT
+/* HORECA - AUDIT (21/12/2026) : merchandisers de l'onglet « Merchandisers » et recherche ENSEIGNE → RESTAURANT
    reconstruite depuis l'onglet « Restaurants » de la Sheet (le questionnaire contient la liste de départ, issue de Kobo). */
 function remplacerRestaurants(def, restaurants) {
   const iE = def.champs.findIndex(c => c.n === 'ENSEIGNE');
