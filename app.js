@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.6.0';
+const VERSION_APP = '2.7.0';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -182,7 +182,8 @@ function preparer(def) {
   });
 
   // Découpage en étapes : identification, puis un rayon par groupe de « FACING TOTAL ».
-  const debut = champs.findIndex(c => c.ouiNon);
+  // (une question marquée « rayon » ouvre aussi une étape : HORECA - AUDIT FRIGOS n'a pas de question Oui/Non)
+  const debut = champs.findIndex(c => c.ouiNon || c.rayon !== undefined);
   const k = debut < 0 ? champs.length : debut;
   const entete = champs.slice(0, k).filter(c => !TYPES_META.has(c.t));
   const cascade = construireCascade(entete, listes);
@@ -279,6 +280,21 @@ function resume(F, fiche) {
   };
 }
 
+/* Contrôle du réaménagement (21/12/2026) : plus petit écart, en secondes, entre la photo AVANT et la photo APRÈS
+   d'un même frigo ou can cooler (heure de prise inscrite dans le nom de la photo). Dans l'historique Kobo des frigos
+   HORECA l'écart médian était de 9 s : la photo « après » était prise juste après la photo « avant ». Vide sans paire. */
+function ecartAvantApres(F, fiche, vis) {
+  const heure = v => { const m = String(v || '').match(/_(\d{13})\.jpg$/); return m ? Number(m[1]) : null; };
+  const ecarts = [];
+  for (const c of F.champs) {
+    if (c.t !== 'image' || !vis[c.n] || !/ - AVANT /.test(c.l || '')) continue;
+    const apres = F.champs.find(x => x.t === 'image' && x.l === c.l.replace(' - AVANT ', ' - APRES '));
+    const a = heure(fiche.valeurs[c.n]), b = apres && vis[apres.n] ? heure(fiche.valeurs[apres.n]) : null;
+    if (a && b) ecarts.push(Math.round((b - a) / 1000));
+  }
+  return ecarts.length ? Math.min(...ecarts) : '';
+}
+
 // Ligne d'export au format de l'export Excel de Kobo « AUDIT GMS » (20/12/2026) : en-têtes = libellés des questions
 // (KIRENE 33CL, PRIX KIRENE 33CL…), colonnes GPS et photos (_URL) comme Kobo, colonnes techniques en fin de ligne.
 // Les historiques Kobo et application se raccordent ainsi sans retraitement. Les questions de même libellé
@@ -319,6 +335,7 @@ function ligneExport(F, fiche) {
   }
   Object.entries({ _id: fiche.id, _uuid: fiche.id, _submission_time: fiche.finaliseLe || '', __version__: F.version || '',
     _soumis_le: fiche.finaliseLe || '', _appareil: fiche.appareil || '',
+    _ecart_avant_apres_s: ecartAvantApres(F, fiche, vis),
     _prix_inhabituels: F.champs.filter(c => vis[c.n] && prixInhabituel(c, fiche.valeurs[c.n]))
       .map(c => `${String(c.l).replace(/^PRIX\s+/i, '')} : ${fiche.valeurs[c.n]} F (${texteHabituel(c)})`).join(' ; '),
     ...(RAPPEL_ACTIF ? { _rappel_depuis: r ? r.date || '' : '', _identiques_rappel_pct: identiques } : {}) })
@@ -578,17 +595,58 @@ function formAvecListes(base, { produits, merchandisers, magasins } = {}) {
   return def;
 }
 
+/* HORECA - AUDIT FRIGOS (21/12/2026) : merchandisers de l'onglet « Merchandisers » et recherche ENSEIGNE → RESTAURANT
+   reconstruite depuis l'onglet « Restaurants » de la Sheet (le questionnaire contient la liste de départ, issue de Kobo). */
+function remplacerRestaurants(def, restaurants) {
+  const iE = def.champs.findIndex(c => c.n === 'ENSEIGNE');
+  if (iE < 0) return;
+  const ens = new Map();
+  for (const r of restaurants) {
+    const le = libListe(r.enseigne) || 'INDEPENDANTS', lr = libListe(r.restaurant);
+    if (!lr) continue;
+    if (!ens.has(cleLib(le))) ens.set(cleLib(le), { lib: le, restos: [] });
+    const E = ens.get(cleLib(le));
+    if (!E.restos.some(x => cleLib(x) === cleLib(lr))) E.restos.push(lr);   // doublon : la première ligne compte
+  }
+  if (!ens.size) return;
+  const estCasc = c => c.n === 'ENSEIGNE' || /^RESTAURANT_/.test(c.n);
+  const pris = new Set(def.champs.filter(c => !estCasc(c)).map(c => c.n));
+  const unique = (voulu, existe) => { let x = voulu, k = 2; while (existe(x)) x = `${voulu}_${k++}`; return x; };
+  const racine = Object.assign({}, def.champs[iE], { liste: 'casc_ENSEIGNE' });
+  const listes = { casc_ENSEIGNE: [] }, champs = [racine];
+  for (const E of [...ens.values()].sort((a, b) => a.lib.localeCompare(b.lib, 'fr'))) {
+    const code = unique(nomTechnique(E.lib).toLowerCase(), x => listes.casc_ENSEIGNE.some(o => o[0] === x));
+    listes.casc_ENSEIGNE.push([code, E.lib]);
+    const n = unique('RESTAURANT_' + nomTechnique(E.lib), x => pris.has(x));
+    pris.add(n);
+    const l = listes['casc_' + n] = [];
+    for (const r of E.restos.sort((a, b) => a.localeCompare(b, 'fr'))) l.push([unique(nomTechnique(r).toLowerCase(), x => l.some(o => o[0] === x)), r]);
+    champs.push({ n, t: 'select_one', l: 'RESTAURANT', req: 1, liste: 'casc_' + n, app: 'minimal', rel: `\${ENSEIGNE} = '${code}'` });
+  }
+  def.champs = def.champs.filter(c => !estCasc(c));
+  def.champs.splice(iE, 0, ...champs);
+  Object.assign(def.listes, listes);
+}
+function formHoreca(base, { merchandisers, restaurants } = {}) {
+  const def = JSON.parse(JSON.stringify(base));
+  const cm = def.champs.find(c => c.n === 'NOM_MERCHANDISEUR');
+  if (cm && merchandisers && merchandisers.length) def.listes[cm.liste] = merchandisers.map(m => [m.code, m.nom]);
+  if (restaurants && restaurants.length) remplacerRestaurants(def, restaurants);
+  return def;
+}
+const ADAPTER_LISTES = { gms: formAvecListes, horeca: formHoreca };
+
 // Applique les listes enregistrées sur l'appareil ; renvoie true si le questionnaire a changé
 let signatureListes = '';
 async function appliquerListes() {
   const ref = (await DB.diversLire('referentiels')) || {};
   const produits = (await DB.diversLire('produits')) || null;
-  const listes = { produits: produits && produits.produits, merchandisers: ref.merchandisers, magasins: ref.magasins };
+  const listes = { produits: produits && produits.produits, merchandisers: ref.merchandisers, magasins: ref.magasins, restaurants: ref.restaurants };
   const sig = JSON.stringify(listes);
   if (sig === signatureListes) { appliquerPrixRef(produits && produits.prix); return false; }
   const premiere = !signatureListes;
   signatureListes = sig;
-  for (const cle in (window.FORMULAIRES || {})) FORMS[cle] = preparer(cle === 'gms' ? formAvecListes(window.FORMULAIRES[cle], listes) : window.FORMULAIRES[cle]);
+  for (const cle in (window.FORMULAIRES || {})) FORMS[cle] = preparer((ADAPTER_LISTES[cle] || (d => d))(window.FORMULAIRES[cle], listes));
   appliquerPrixRef(produits && produits.prix);
   return !premiere;
 }
@@ -666,8 +724,10 @@ async function afficherAccueil() {
     const rayons = F.sections.filter(s => !s.entete && s.champs.some(c => c.ouiNon)).length;
     main.append(h('section', { class: 'carte-form' },
       h('div', {}, h('h2', {}, F.titre),
-        h('p', { class: 'discret' }, cle === 'gms' ? `${rayons} rayons · ${F.cascade ? F.cascade.options.length : 0} magasins` : `${F.champs.length} questions · ${F.sections.length} étapes`)),
-      h('button', { class: 'btn primaire', onclick: () => nouvelleFiche(cle) }, cle === 'gms' ? '+ Nouvelle visite' : '+ Nouvelle fiche')));
+        h('p', { class: 'discret' }, cle === 'gms' ? `${rayons} rayons · ${F.cascade ? F.cascade.options.length : 0} magasins`
+          : F.cascade ? `${F.sections.slice(1).map(s => s.titre.toLowerCase()).join(' · ')} · ${F.cascade.options.length} ${F.def.pdv || 'points de vente'}`
+          : `${F.champs.length} questions · ${F.sections.length} étapes`)),
+      h('button', { class: 'btn primaire', onclick: () => nouvelleFiche(cle) }, F.cascade ? '+ Nouvelle visite' : '+ Nouvelle fiche')));
   }
   if (!Object.keys(FORMS).length) main.append(h('p', {}, 'Aucun formulaire chargé.'));
   if (window.Recensement) main.append(await Recensement.carte());
@@ -961,7 +1021,9 @@ async function testerServeur() {
 async function nouvelleFiche(cle) {
   const F = FORMS[cle];
   const r = Reglages.lire();
-  const memo = (r.memo || {})[cle] || {};
+  // Merchandiser déjà choisi dans un autre questionnaire (même liste « Merchandisers ») : repris aussi ici
+  const memoAutres = Object.assign({}, ...Object.values(r.memo || {}).map(m => (m && m.NOM_MERCHANDISEUR ? { NOM_MERCHANDISEUR: m.NOM_MERCHANDISEUR } : {})));
+  const memo = Object.assign(memoAutres, (r.memo || {})[cle] || {});
   const valeurs = { start: maintenant() };
   for (const c of F.sections[0].champs) {
     if (c.t === 'date') valeurs[c.n] = aujourdhui();
@@ -1829,7 +1891,7 @@ function blocReferentiels(r) {
   (async () => {
     const x = (await DB.diversLire('referentiels')) || {}, pr = await DB.diversLire('produits');
     const n = l => (l && l.length) || 0;
-    etat.textContent = `Reçu de la Google Sheet : ${n(x.magasins)} magasin(s), ${n(pr && pr.produits && pr.produits.filter(p => p.actif !== false))} produit(s), `
+    etat.textContent = `Reçu de la Google Sheet : ${n(x.magasins)} magasin(s), ${n(x.restaurants)} restaurant(s), ${n(pr && pr.produits && pr.produits.filter(p => p.actif !== false))} produit(s), `
       + `${n(x.merchandisers)} merchandiser(s). Une liste vide = liste intégrée à l'application.`;
   })();
   return h('div', { class: 'champ' },
