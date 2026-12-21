@@ -162,6 +162,7 @@ hr { border: 0; border-top: 1px solid var(--bord); margin: 20px 0; }
 .groupe-nom { font-weight: 700; }
 .groupe-compte { font-size: .75rem; font-weight: 600; color: var(--avert); }
 .groupe-compte.complet { color: var(--oui); }
+.groupe-compte.absents { color: var(--discret); }
 .groupe-corps { border-top: 1px solid var(--bord); padding: 4px 0; }
 .groupe-corps:not(:has(> :not([hidden]))) { display: none; }
 .groupe-corps > .valeurs { padding: 6px 12px; }

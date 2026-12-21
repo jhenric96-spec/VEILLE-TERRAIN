@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.8.0';
+const VERSION_APP = '2.8.1';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -300,6 +300,14 @@ function ecartAvantApres(F, fiche, vis) {
 // (KIRENE 33CL, PRIX KIRENE 33CL…), colonnes GPS et photos (_URL) comme Kobo, colonnes techniques en fin de ligne.
 // Les historiques Kobo et application se raccordent ainsi sans retraitement. Les questions de même libellé
 // (ENSEIGNE, MAGASIN : une par canal ou enseigne dans Kobo) sont regroupées en une seule colonne.
+// Marque absente (NON) = tous ses produits absents (NON), AUDIT GMS et TRADI. - AUDIT. Calculé et non enregistré dans la fiche :
+// si la marque repasse à « Oui » après une erreur, les réponses déjà données reviennent et les autres restent à remplir.
+function produitMarqueAbsente(F, valeurs, vis, c) {
+  if (!c.ouiNon) return false;
+  for (let p = c.parent && F.index[c.parent]; p; p = p.parent && F.index[p.parent]) if (vis[p.n]) return valeurs[p.n] === p.vNon;
+  return false;
+}
+
 function ligneExport(F, fiche) {
   const vis = visibilite(F, fiche.valeurs);
   const entetes = [], ligne = {};
@@ -309,9 +317,7 @@ function ligneExport(F, fiche) {
   for (const c of F.champs) {
     if (c.t === 'note') continue;
     const titre = c.t === 'start' || c.t === 'end' ? c.n : (c.l || c.n);
-    // TRADI. - AUDIT : marque absente = tous ses produits à NON, comme dans l'export Kobo (une réponse par produit)
-    const marqueAbsente = F.def.absentParMarque && c.ouiNon && c.parent && vis[c.parent] && fiche.valeurs[c.parent] === F.index[c.parent].vNon;
-    const brut = vis[c.n] ? fiche.valeurs[c.n] : marqueAbsente ? c.vNon : '';
+    const brut = vis[c.n] ? fiche.valeurs[c.n] : produitMarqueAbsente(F, fiche.valeurs, vis, c) ? c.vNon : '';
     let val = brut ?? '';
     if (!vide(brut)) {
       if (c.t === 'select_one') val = libelle(F, c, brut);
@@ -645,7 +651,6 @@ function formHoreca(base, { merchandisers, restaurants } = {}) {
 const TYPES_GROS = ['1_2_grossiste', 'grossiste'];
 function formTradi(base, { merchandisers, produitsTradi } = {}) {
   const def = JSON.parse(JSON.stringify(base));
-  def.absentParMarque = true;
   const cm = def.champs.find(c => c.n === 'NOM_MERCHANDISEUR');
   if (cm && merchandisers && merchandisers.length) def.listes[cm.liste] = merchandisers.map(m => [m.code, m.nom]);
   let actifs = (produitsTradi || []).filter(p => p.actif !== false && p.produit && p.rayon);
@@ -1419,7 +1424,10 @@ function majGroupes(F, valeurs, vis) {
       const prods = g.c.enfants.filter(e => e.ouiNon && vis[e.n]);
       const r = prods.filter(e => !vide(valeurs[e.n])).length;
       const montre = v === g.c.vOui && prods.length > 0;
-      g.compte.hidden = !montre;
+      const absents = v === g.c.vNon ? g.c.enfants.filter(e => produitMarqueAbsente(F, valeurs, vis, e)).length : 0;
+      g.compte.hidden = !montre && !absents;
+      g.compte.classList.toggle('absents', absents > 0);
+      if (absents) g.compte.textContent = absents > 1 ? `${absents} produits marqués NON` : '1 produit marqué NON';
       if (montre) {
         g.compte.textContent = r === prods.length ? `✓ ${r}/${prods.length} répondus` : `${r}/${prods.length} répondus`;
         g.compte.classList.toggle('complet', r === prods.length);
