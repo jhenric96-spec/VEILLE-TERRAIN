@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.11.0';
+const VERSION_APP = '2.12.0';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -144,10 +144,11 @@ function construireCascade(entete, listes) {
       o.chemin = chemin || [];
       o.tel = tel || '';
       o.cle = sansAccents([lib, ...o.chemin, o.tel].join(' '));
+      o.hors = !!seule.horsListe && code === seule.horsListe;   // « pas dans la liste » : nom saisi à la main (TRADI. - AUDIT)
       return o;
     });
     const rang = o => o.chemin.concat(o[0][2]);
-    options.sort((a, b) => { const x = rang(a), y = rang(b); for (let i = 0; i < x.length; i++) { const d = String(x[i] || '').localeCompare(String(y[i] || ''), 'fr'); if (d) return d; } return 0; });
+    options.sort((a, b) => { if (a.hors !== b.hors) return a.hors ? -1 : 1; const x = rang(a), y = rang(b); for (let i = 0; i < x.length; i++) { const d = String(x[i] || '').localeCompare(String(y[i] || ''), 'fr'); if (d) return d; } return 0; });
     seule.casc = true;
     return { racine: seule, options, membres: [seule.n], titre: seule.l };
   }
@@ -256,7 +257,7 @@ const estRepris = c => c.section > 0 && TYPES_REPRIS.has(c.t);
 
 function clePdv(F, valeurs) {
   const o = optionCascade(F, valeurs);
-  return o ? o.map(p => p[1]).join('/') : null;
+  return o && !o.hors ? o.map(p => p[1]).join('/') : null;
 }
 
 function visibilite(F, valeurs) {
@@ -292,7 +293,7 @@ function resume(F, fiche) {
   const debut = F.def.choixDebut && F.index[F.def.choixDebut];
   const date = F.sections[0].champs.find(c => c.t === 'date');
   return {
-    titre: o ? o[o.length - 1][2] : F.def.pdvChamp ? fiche.valeurs[F.def.pdvChamp] || 'Point de vente non renseigné' : 'Point de vente non choisi',
+    titre: o && !o.hors ? o[o.length - 1][2] : F.def.pdvChamp ? fiche.valeurs[F.def.pdvChamp] || 'Point de vente non renseigné' : 'Point de vente non choisi',
     detail: [date && fiche.valeurs[date.n], ent && libelle(F, ent, fiche.valeurs[ent.n]), debut && !vide(fiche.valeurs[debut.n]) && libelle(F, debut, fiche.valeurs[debut.n]).toLowerCase()].filter(Boolean).join(' · '),
   };
 }
@@ -324,7 +325,14 @@ function produitMarqueAbsente(F, valeurs, vis, c) {
   return false;
 }
 
+// Fiche commencée avant la 2.12.0 (tenancier saisi, pas de liste) : rangée « hors liste » pour que le nom ne soit pas perdu
+function reprendreHorsListe(F, valeurs) {
+  const c = F.cascade && F.cascade.racine;
+  if (c && c.horsListe && vide(valeurs[c.n]) && !vide(valeurs[F.def.pdvChamp])) valeurs[c.n] = c.horsListe;
+}
+
 function ligneExport(F, fiche) {
+  reprendreHorsListe(F, fiche.valeurs);
   const vis = visibilite(F, fiche.valeurs);
   const entetes = [], ligne = {};
   const mettre = (k, v) => {
@@ -666,8 +674,11 @@ function formHoreca(base, { merchandisers, restaurants } = {}) {
 // Prix relevés tous les 3 mois : choix « avec prix / sans prix » à chaque nouvelle visite. Vide = fiche d'avant la 2.10.0, avec prix.
 const AUDIT_AVEC_PRIX = ['avec_prix', ''];
 const TYPES_GROS = ['1_2_grossiste', 'grossiste'];
-function formTradi(base, { merchandisers, produitsTradi } = {}) {
+// Points de vente de l'onglet « Points de vente TRADI », communs à TRADI. - AUDIT et TRADI. - AUDIT FRIGOS
+const listePdvTradi = pdv => (pdv || []).map(p => [p.code, libListe(p.nom), [p.region, p.departement, p.commune, p.quartier], p.tel]);
+function formTradi(base, { merchandisers, produitsTradi, pdvTradi } = {}) {
   const def = JSON.parse(JSON.stringify(base));
+  def.listes.pdv = def.listes.pdv.concat(listePdvTradi(pdvTradi));
   const cm = def.champs.find(c => c.n === 'NOM_MERCHANDISEUR');
   if (cm && merchandisers && merchandisers.length) def.listes[cm.liste] = merchandisers.map(m => [m.code, m.nom]);
   let actifs = (produitsTradi || []).filter(p => p.actif !== false && p.produit && p.rayon);
@@ -712,7 +723,7 @@ function formTradiFrigos(base, { merchandisers, pdvTradi } = {}) {
   const def = JSON.parse(JSON.stringify(base));
   const cm = def.champs.find(c => c.n === 'NOM_MERCHANDISEUR');
   if (cm && merchandisers && merchandisers.length) def.listes[cm.liste] = merchandisers.map(m => [m.code, m.nom]);
-  def.listes.pdv = (pdvTradi || []).map(p => [p.code, libListe(p.nom), [p.region, p.departement, p.commune, p.quartier], p.tel]);
+  def.listes.pdv = listePdvTradi(pdvTradi);
   return def;
 }
 const ADAPTER_LISTES = { gms: formAvecListes, horeca: formHoreca, tradi: formTradi, tradi_frigos: formTradiFrigos };
@@ -1137,6 +1148,7 @@ async function ouvrirFiche(id, nouvelle = false) {
   // Date non affichée : une fiche commencée avant la 2.9.0 et sans date reçoit celle de sa création
   for (const c of F.sections[0].champs) if (c.t === 'date' && vide(fiche.valeurs[c.n])) fiche.valeurs[c.n] = (fiche.creeLe || maintenant()).slice(0, 10);
   if (F.def.choixDebut && vide(fiche.valeurs[F.def.choixDebut])) fiche.valeurs[F.def.choixDebut] = F.listes[F.index[F.def.choixDebut].liste][0][0];
+  reprendreHorsListe(F, fiche.valeurs);
   const geo = F.champs.find(c => c.t === 'geopoint');
   // Brouillon rouvert : la localisation enregistrée est effacée et reprise sur place
   const brouillon = !nouvelle && fiche.statut === 'brouillon';
@@ -1300,9 +1312,12 @@ function widgetCascade(K) {
     h('span', { class: 'champ-lib' }, K.titre, h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), ouvrir, panneau);
   const remplir = () => {
     const mots = sansAccents(recherche.value).split(/\s+/).filter(Boolean);
-    const res = K.options.filter(o => mots.every(m => o.cle.includes(m)));
+    const res = K.options.filter(o => !o.hors && mots.every(m => o.cle.includes(m)));
+    const hors = K.options.find(o => o.hors);
     const actuel = optionCascade(E.F, E.fiche.valeurs);
     const lignes = [];
+    if (hors) lignes.push(h('button', { type: 'button', class: 'casc-option hors-liste' + (hors === actuel ? ' actif' : ''), onclick: () => { basculer(false); choisirCascade(K, hors); } },
+      h('strong', {}, '+ Pas dans la liste'), h('small', {}, 'Saisir le nom et le téléphone du tenancier')));
     let zone = null;
     for (const o of res) {
       if (o.chemin) {   // titre à chaque changement de région › département › commune
@@ -1314,7 +1329,7 @@ function widgetCascade(K) {
         h('strong', {}, o[o.length - 1][2]), detail ? h('small', {}, detail) : null));
     }
     liste.replaceChildren(...lignes);
-    if (!K.options.length) liste.append(h('p', { class: 'discret' }, 'Liste pas encore reçue : connectez-vous à Internet puis actualisez l\'application.'));
+    if (K.options.every(o => o.hors)) liste.append(h('p', { class: 'discret' }, 'Liste pas encore reçue : connectez-vous à Internet puis actualisez l\'application.'));
     else if (!res.length) liste.append(h('p', { class: 'discret' }, `Aucun ${nom} trouvé.`));
   };
   const basculer = ouvert => {
@@ -1330,7 +1345,7 @@ function widgetCascade(K) {
   recherche.addEventListener('input', remplir);
   bloc._afficher = () => {
     const o = optionCascade(E.F, E.fiche.valeurs);
-    ouvrir.replaceChildren(o ? h('span', {}, h('strong', {}, o[o.length - 1][2]), h('small', { class: 'discret' }, (o.chemin ? o.chemin.filter(Boolean) : o.slice(0, -1).map(p => p[2])).join(' › ')))
+    ouvrir.replaceChildren(o && o.hors ? h('span', {}, h('strong', {}, 'Pas dans la liste')) : o ? h('span', {}, h('strong', {}, o[o.length - 1][2]), h('small', { class: 'discret' }, (o.chemin ? o.chemin.filter(Boolean) : o.slice(0, -1).map(p => p[2])).join(' › ')))
       : h('span', {}, '— Choisir —'));
   };
   return bloc;
