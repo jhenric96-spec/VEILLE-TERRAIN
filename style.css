@@ -351,6 +351,7 @@ label.case.champ { flex-direction: row; }
 .casc-ouvrir::after { content: '▾'; flex-shrink: 0; color: var(--discret); }
 .casc-ouvrir[aria-expanded="true"] { border-color: var(--primaire); }
 .casc-ouvrir[aria-expanded="true"]::after { content: '▴'; }
+.casc-zone { position: sticky; top: 0; z-index: 1; margin: 4px 0 0; padding: 6px 10px; border-radius: 6px; background: var(--tete-groupe); color: var(--primaire); font-size: .8rem; font-weight: 700; }
 .casc-panneau { display: flex; flex-direction: column; gap: 6px; }
 .casc-panneau[hidden] { display: none; }
 

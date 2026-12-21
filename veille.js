@@ -66,8 +66,8 @@ const Veille = (() => {
     if (!r.url || !navigator.onLine) return;
     try {
       const j = await appelServeur(r.url, { action: 'referentiels', jeton: r.jeton });
-      if (!j.ok || (!j.magasins && !j.merchandisers && !j.restaurants)) return;   // onglets pas encore créés : listes intégrées conservées
-      await DB.diversMettre('referentiels', { magasins: j.magasins || [], merchandisers: j.merchandisers || [], restaurants: j.restaurants || [], maj: maintenant() });
+      if (!j.ok || (!j.magasins && !j.merchandisers && !j.restaurants && !j.pdvTradi)) return;   // onglets pas encore créés : listes intégrées conservées
+      await DB.diversMettre('referentiels', { magasins: j.magasins || [], merchandisers: j.merchandisers || [], restaurants: j.restaurants || [], pdvTradi: j.pdvTradi || [], maj: maintenant() });
       await chargerReferentiels();
     } catch (e) { /* nouvel essai à la prochaine synchronisation */ }
   }

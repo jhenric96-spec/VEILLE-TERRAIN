@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.10.2';
+const VERSION_APP = '2.11.0';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -136,6 +136,21 @@ function construireCascade(entete, listes) {
     const m = c.rel && c.rel.match(/^\s*\$\{(\w+)\}\s*=\s*'([^']*)'\s*$/);
     if (m && parNom[m[1]]) { c.cParent = m[1]; c.cVal = m[2]; }
   });
+  // Liste unique avec recherche (TRADI. - AUDIT FRIGOS) : points de vente rangés par région, département, commune, quartier
+  const seule = sels.find(c => c.recherche);
+  if (seule) {
+    const options = (listes[seule.liste] || []).map(([code, lib, chemin, tel]) => {
+      const o = [[seule.n, code, lib]];
+      o.chemin = chemin || [];
+      o.tel = tel || '';
+      o.cle = sansAccents([lib, ...o.chemin, o.tel].join(' '));
+      return o;
+    });
+    const rang = o => o.chemin.concat(o[0][2]);
+    options.sort((a, b) => { const x = rang(a), y = rang(b); for (let i = 0; i < x.length; i++) { const d = String(x[i] || '').localeCompare(String(y[i] || ''), 'fr'); if (d) return d; } return 0; });
+    seule.casc = true;
+    return { racine: seule, options, membres: [seule.n], titre: seule.l };
+  }
   const racine = sels.find(c => !c.cParent && sels.some(e => e.cParent === c.n));
   if (!racine) return null;
   const options = [], membres = new Set([racine.n]);
@@ -691,7 +706,16 @@ function formTradi(base, { merchandisers, produitsTradi } = {}) {
   def.nbProduits = vus.size;
   return def;
 }
-const ADAPTER_LISTES = { gms: formAvecListes, horeca: formHoreca, tradi: formTradi };
+/* TRADI. - AUDIT FRIGOS (21/12/2026) : points de vente de l'onglet « Points de vente TRADI ». Le fichier du questionnaire n'en
+   contient aucun (noms et téléphones de boutiquiers, dépôt public) : la liste vient toujours du serveur. */
+function formTradiFrigos(base, { merchandisers, pdvTradi } = {}) {
+  const def = JSON.parse(JSON.stringify(base));
+  const cm = def.champs.find(c => c.n === 'NOM_MERCHANDISEUR');
+  if (cm && merchandisers && merchandisers.length) def.listes[cm.liste] = merchandisers.map(m => [m.code, m.nom]);
+  def.listes.pdv = (pdvTradi || []).map(p => [p.code, libListe(p.nom), [p.region, p.departement, p.commune, p.quartier], p.tel]);
+  return def;
+}
+const ADAPTER_LISTES = { gms: formAvecListes, horeca: formHoreca, tradi: formTradi, tradi_frigos: formTradiFrigos };
 if (FORMS.tradi) FORMS.tradi = preparer(formTradi(window.FORMULAIRES.tradi));
 
 // Applique les listes enregistrées sur l'appareil ; renvoie true si le questionnaire a changé
@@ -700,7 +724,7 @@ async function appliquerListes() {
   const ref = (await DB.diversLire('referentiels')) || {};
   const produits = (await DB.diversLire('produits')) || null;
   const listes = { produits: produits && produits.produits, merchandisers: ref.merchandisers, magasins: ref.magasins, restaurants: ref.restaurants,
-    produitsTradi: produits && produits.tradi };
+    produitsTradi: produits && produits.tradi, pdvTradi: ref.pdvTradi };
   const sig = JSON.stringify(listes);
   if (sig === signatureListes) { appliquerPrixRef(produits && produits.prix); return false; }
   const premiere = !signatureListes;
@@ -1268,7 +1292,7 @@ function champGenerique(c) {
 /* Point de vente : liste déroulante (fermée par défaut) avec la recherche toujours en tête, au lieu de CANAL → ENSEIGNE → MAGASIN */
 function widgetCascade(K) {
   const nom = K.titre.toLowerCase();
-  const recherche = h('input', { type: 'search', placeholder: `Rechercher un ${nom}…`, 'aria-label': `Rechercher un ${nom}`, class: 'recherche', autocomplete: 'off' });
+  const recherche = h('input', { type: 'search', placeholder: K.racine.recherche ? 'Rechercher : nom, commune, quartier, téléphone…' : `Rechercher un ${nom}…`, 'aria-label': `Rechercher un ${nom}`, class: 'recherche', autocomplete: 'off' });
   const liste = h('div', { class: 'casc-liste' });
   const panneau = h('div', { class: 'casc-panneau', hidden: true }, recherche, liste);
   const ouvrir = h('button', { type: 'button', class: 'casc-ouvrir', 'aria-expanded': 'false' });
@@ -1278,9 +1302,20 @@ function widgetCascade(K) {
     const mots = sansAccents(recherche.value).split(/\s+/).filter(Boolean);
     const res = K.options.filter(o => mots.every(m => o.cle.includes(m)));
     const actuel = optionCascade(E.F, E.fiche.valeurs);
-    liste.replaceChildren(...res.map(o => h('button', { type: 'button', class: 'casc-option' + (o === actuel ? ' actif' : ''), onclick: () => { basculer(false); choisirCascade(K, o); } },
-      h('strong', {}, o[o.length - 1][2]), h('small', {}, o.slice(0, -1).map(p => p[2]).join(' › ')))));
-    if (!res.length) liste.append(h('p', { class: 'discret' }, `Aucun ${nom} trouvé.`));
+    const lignes = [];
+    let zone = null;
+    for (const o of res) {
+      if (o.chemin) {   // titre à chaque changement de région › département › commune
+        const z = o.chemin.slice(0, 3).filter(Boolean).join(' › ') || 'Lieu non renseigné';
+        if (z !== zone) { zone = z; lignes.push(h('p', { class: 'casc-zone' }, z)); }
+      }
+      const detail = o.chemin ? [o.chemin[3], o.tel].filter(Boolean).join(' · ') : o.slice(0, -1).map(p => p[2]).join(' › ');
+      lignes.push(h('button', { type: 'button', class: 'casc-option' + (o === actuel ? ' actif' : ''), onclick: () => { basculer(false); choisirCascade(K, o); } },
+        h('strong', {}, o[o.length - 1][2]), detail ? h('small', {}, detail) : null));
+    }
+    liste.replaceChildren(...lignes);
+    if (!K.options.length) liste.append(h('p', { class: 'discret' }, 'Liste pas encore reçue : connectez-vous à Internet puis actualisez l\'application.'));
+    else if (!res.length) liste.append(h('p', { class: 'discret' }, `Aucun ${nom} trouvé.`));
   };
   const basculer = ouvert => {
     panneau.hidden = !ouvert;
@@ -1295,7 +1330,7 @@ function widgetCascade(K) {
   recherche.addEventListener('input', remplir);
   bloc._afficher = () => {
     const o = optionCascade(E.F, E.fiche.valeurs);
-    ouvrir.replaceChildren(o ? h('span', {}, h('strong', {}, o[o.length - 1][2]), h('small', { class: 'discret' }, o.slice(0, -1).map(p => p[2]).join(' › ')))
+    ouvrir.replaceChildren(o ? h('span', {}, h('strong', {}, o[o.length - 1][2]), h('small', { class: 'discret' }, (o.chemin ? o.chemin.filter(Boolean) : o.slice(0, -1).map(p => p[2])).join(' › ')))
       : h('span', {}, '— Choisir —'));
   };
   return bloc;
@@ -1825,7 +1860,7 @@ let envoiEnCours = false;
 // (onglet « Appareils »). Une fiche bloquée sur un téléphone devient ainsi visible du responsable.
 function nomMerchAppareil(merchVeille) {
   const memo = Reglages.lire().memo || {}, F = FORMS.gms;
-  const code = [memo.gms, memo.tradi, memo.horeca].map(m => m && m.NOM_MERCHANDISEUR).find(Boolean);
+  const code = [memo.gms, memo.tradi, memo.horeca, memo.tradi_frigos].map(m => m && m.NOM_MERCHANDISEUR).find(Boolean);
   if (code && F && F.index.NOM_MERCHANDISEUR) return libelle(F, F.index.NOM_MERCHANDISEUR, code);
   return window.Veille && merchVeille ? Veille.nomMerch(merchVeille) : '';
 }
@@ -1979,12 +2014,12 @@ function blocReferentiels(r) {
   (async () => {
     const x = (await DB.diversLire('referentiels')) || {}, pr = await DB.diversLire('produits');
     const n = l => (l && l.length) || 0;
-    etat.textContent = `Reçu de la Google Sheet : ${n(x.magasins)} magasin(s), ${n(x.restaurants)} restaurant(s), ${n(pr && pr.produits && pr.produits.filter(p => p.actif !== false))} produit(s) GMS, ${n(pr && pr.tradi && pr.tradi.filter(p => p.actif !== false))} produit(s) TRADI, `
+    etat.textContent = `Reçu de la Google Sheet : ${n(x.magasins)} magasin(s), ${n(x.restaurants)} restaurant(s), ${n(x.pdvTradi)} point(s) de vente TRADI, ${n(pr && pr.produits && pr.produits.filter(p => p.actif !== false))} produit(s) GMS, ${n(pr && pr.tradi && pr.tradi.filter(p => p.actif !== false))} produit(s) TRADI, `
       + `${n(x.merchandisers)} merchandiser(s). Une liste vide = liste intégrée à l'application.`;
   })();
   return h('div', { class: 'champ' },
     h('span', { class: 'champ-lib' }, '🏬 Magasins, produits et merchandisers'),
-    h('small', { class: 'aide' }, 'Gérés dans les onglets « Magasins », « Produits GMS », « Produits TRADI » et « Merchandisers » de la Google Sheet : une ligne ajoutée = '
+    h('small', { class: 'aide' }, 'Gérés dans les onglets « Magasins », « Restaurants », « Points de vente TRADI », « Produits GMS », « Produits TRADI » et « Merchandisers » de la Google Sheet : une ligne ajoutée = '
       + 'un élément de plus, ACTIF = NON le retire. Les téléphones les reçoivent à chaque actualisation.'),
     etat);
 }
