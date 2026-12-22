@@ -10,6 +10,14 @@ const COULEURS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)'];
 const MOIS_COURTS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 const MOIS_LONGS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const NOS_MARQUES = new Set(TDB_SIAGRO);
+// Tuiles du haut (ordre et libellés validés le 22/12/2026)
+const TUILES = [
+  { cle: 'c|KIRENE', lib: 'Présence Kirène', detail: 'Eau plate en PET (33 cl, 0,5 L, 1,5 L, 10 L, 19 L) et La Pétillante en PET' },
+  { cle: 'c|PRESSEA', lib: 'Présence Présséa', detail: 'Présséa 1L (hors Sélection 100 %), canettes 25 cl et Fresh 33 cl PET' },
+  { cle: 'r|LAIT BLANC|CANDIA', lib: 'Présence Candia · lait blanc', detail: 'Rayon lait blanc' },
+  { cle: "r|LAIT AROMATISE|CANDY'UP", lib: "Présence Candy'Up · lait aromatisé", detail: 'Rayon lait aromatisé' },
+  { cle: 'r|BOISSON ENERGISANTE|FAYA', lib: 'Présence Faya · boisson énergisante', detail: 'Rayon boisson énergisante' },
+];
 const PERIODES = [['1m', 'Dernier mois'], ['3m', '3 derniers mois'], ['6m', '6 derniers mois'], ['12m', '12 derniers mois'], ['annee', 'Année en cours'], ['perso', 'Personnalisée']];
 
 const E = {
@@ -298,17 +306,18 @@ function actualiser() {
   const enfants = [barreFiltres(du, au, chiffres)];
   if (!I.visites) { main.replaceChildren(...enfants, el('p', { class: 'vide' }, `Aucune visite pour ces filtres (${periodeTxt}).`)); return; }
 
-  // Indicateurs : chacune de nos marques dans son rayon principal
+  // Indicateurs : présence de nos marques (Kirène et Présséa regroupées sur plusieurs rayons, voir TDB_REGROUPEMENTS)
   const tuiles = [];
-  for (const m of TDB_SIAGRO) {
-    let best = null;
-    for (const [k, v] of Object.entries(I.q)) { const p = k.split('|'); if (p[0] === 'r' && p[2] === m && v.posees && (!best || v.posees > best.v.posees)) best = { r: p[1], v, k }; }
-    if (!best) continue;
-    const prev = P.q[best.k];
+  for (const t of TUILES) {
+    const v = I.q[t.cle];
+    if (!v || !v.posees) continue;
+    const prev = P.q[t.cle];
     // Référence récente (ex. FAYA, absente de Kobo) : préciser sur combien de visites elle a été mesurée
-    const base = best.v.visites < I.visites ? `sur ${nombre(best.v.visites)} visites` : '';
-    const comp = prev ? `${fleche(ecartPts(best.v.dn, prev.dn))} ${compTxt}` : '';
-    tuiles.push(tuile(`Présence ${nomMarque(m, best.r)} · ${nomRayon(best.r).toLowerCase()}`, pct(best.v.dn), [comp, base].filter(Boolean).join(' · '), true));
+    const base = v.visites < I.visites ? `sur ${nombre(v.visites)} visites` : '';
+    const comp = prev && prev.posees ? `${fleche(ecartPts(v.dn, prev.dn))} ${compTxt}` : '';
+    const x = tuile(t.lib, pct(v.dn), [comp, base].filter(Boolean).join(' · '), true);
+    x.title = t.detail;
+    tuiles.push(x);
   }
   enfants.push(el('section', { class: 'tuiles', 'aria-label': 'Indicateurs clés' }, tuiles));
 

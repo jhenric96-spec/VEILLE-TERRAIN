@@ -15,7 +15,7 @@
    - 1er prix = prix le plus fréquent (> 17 F), le plus bas en cas d'égalité ; prix moyen sur les mêmes relevés ;
    - part de linéaire = somme par visite de round(facing / facing total du segment, 2) ÷ visites où le segment a des
      facings ; parts supérieures à 100 % écartées (saisies aberrantes). */
-const TDB_VERSION = 4;
+const TDB_VERSION = 5;
 const TDB_PRIX_MIN = 17;
 
 // Marques commerciales : nom du groupe Kobo sans le format ; regroupements validés à la main ici
@@ -27,6 +27,14 @@ const TDB_MARQUES = {
 };
 // Présséa 1L 100 % suivie à part de Présséa 1L (demande du 22/12/2026)
 const TDB_SIAGRO = ['KIRENE', 'PRESSEA', 'PRESSEA 100%', 'CANDIA', "CANDY'UP", 'FAYA'];
+
+/* Présences regroupées sur plusieurs rayons (tuiles du haut, demande du 22/12/2026) : une visite compte si au moins
+   une des références retenues est présente. Kirène = eau plate en PET (tout sauf le verre) + La Pétillante en PET ;
+   Présséa = 1L (hors Sélection 100 %) + canettes 25 cl + Fresh 33 cl PET. */
+const TDB_REGROUPEMENTS = [
+  { cle: 'KIRENE', regle: d => d.marque === 'KIRENE' && !/VERRE/.test(d.l) && (d.rayon === 'EAU PLATE' || (d.rayon === 'EAU GAZEUSE' && /PETILLANTE/.test(d.l))) },
+  { cle: 'PRESSEA', regle: d => ['PRESSEA 1L', 'PRESSEA 25CL CANETTE', 'PRESSEA FRESH 25CL CANETTE', 'PRESSEA FRESH 33CL PET'].indexOf(d.groupe) >= 0 },
+];
 
 function tdbMarque(groupe) {
   let m = String(groupe || '').toUpperCase().replace(/^PRESENCE\s+/, '')
@@ -101,6 +109,7 @@ function tdbCube(entetes, lignes, dico, source) {
     if (x.d.rayon) (marques['r|' + x.d.rayon + '|' + x.d.marque] = marques['r|' + x.d.rayon + '|' + x.d.marque] || []).push(x);
   });
 
+  const regroupes = TDB_REGROUPEMENTS.map(r => ({ k: 'c|' + r.cle, qs: qs.filter(x => x.d.type === 'produit' && r.regle(x.d)) })).filter(r => r.qs.length);
   const c = tdbVideCube(source), idx = { mois: {}, mag: {}, merch: {}, q: {} };
   const index = (dim, cle, val) => { if (!(cle in idx[dim])) { idx[dim][cle] = c[dim].length; c[dim].push(val); } return idx[dim][cle]; };
   const visites = {}, faits = {}, posees = {};
@@ -144,6 +153,12 @@ function tdbCube(entetes, lignes, dico, source) {
       const qi = index('q', m, m.split('|'));
       poser(qi);
       if (marquesVues[m]) fait(qi)[0]++;
+    });
+    regroupes.forEach(r => {
+      if (!r.qs.some(x => !tdbVide(l[x.i]) || (x.g >= 0 && !tdbVide(l[x.g])))) return;
+      const qi = index('q', r.k, r.k.split('|'));
+      poser(qi);
+      if (r.qs.some(x => tdbOui(l[x.i]))) fait(qi)[0]++;
     });
   });
   return tdbSortie(c, visites, faits, posees);
@@ -282,4 +297,4 @@ function tdbIndicateurs(c, filtre, dico) {
   return sortie;
 }
 
-if (typeof module !== 'undefined') module.exports = { tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };
+if (typeof module !== 'undefined') module.exports = { TDB_REGROUPEMENTS, tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };
