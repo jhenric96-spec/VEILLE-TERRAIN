@@ -346,8 +346,8 @@ function actualiser() {
   const c1 = carte(`Présence des marques · ${nomRayon(E.rayon)}`, `Part des visites où la marque est vue · ${periodeTxt} · cliquez une marque pour le détail par enseigne`, { id: 'presence' });
   const items = marques.slice(0, 14).map(x => ({ libelle: nomMarque(x.marque, E.rayon), cle: x.marque, valeur: x.dn, accent: NOS_MARQUES.has(x.marque),
     detail: `${nombre(x.v.oui)} visites sur ${nombre(I.visites)}${Pm[x.marque] !== undefined ? ` · ${fleche(ecartPts(x.dn, Pm[x.marque]))} ${compTxt}` : ''}` }));
-  // Courbe : présence mois par mois sur la période (12 derniers mois si la période fait moins de 3 mois)
-  const moisC = n >= 3 ? Array.from({ length: n }, (_, i) => ajoutMois(du, i)) : Array.from({ length: 12 }, (_, i) => ajoutMois(au, i - 11));
+  // Courbe : présence mois par mois sur les 12 derniers mois jusqu'à la fin de la période
+  const moisC = Array.from({ length: 12 }, (_, i) => ajoutMois(au, i - 11));
   const IC = tdbIndicateurs(E.cube, filtre(moisC[0], moisC[moisC.length - 1]), E.dico), moisCo = moisC.filter(m => IC.mois.includes(m));
   const choix = marques.map(x => x.marque), fixes = choix.filter(m => COULEUR_MARQUE[m]);
   const marquesC = (fixes.length ? Object.keys(COULEUR_MARQUE).filter(m => choix.includes(m))
@@ -362,7 +362,7 @@ function actualiser() {
     { nom: 'Graphique', dessiner: corps => { barres(corps, items, { titre: titre1, surClic: it => { E.marque = it.cle; actualiser(); } });
       if (marques.length > 14) corps.append(el('p', { class: 'note' }, `${marques.length - 14} autres marques dans la vue tableau.`)); } },
     { nom: 'Courbe', dessiner: corps => { courbes(corps, moisCo, seriesC, { titre: `${titre1} · par mois` });
-      corps.append(el('p', { class: 'note' }, n >= 3 ? `Par mois · ${periodeTxt}.` : `Par mois · 12 derniers mois jusqu'à ${nomMoisLong(au)} (période trop courte pour une courbe).`)); } },
+      corps.append(el('p', { class: 'note' }, `Par mois · 12 derniers mois jusqu'à ${nomMoisLong(au)}.`)); } },
   ], 'Graphique');
   grille.append(c1.c);
 
