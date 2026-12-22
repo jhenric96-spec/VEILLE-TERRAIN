@@ -370,7 +370,7 @@ function actualiser() {
     // Par défaut : le format le plus vu du rayon
     if (!formats.includes(E.formats[E.rayon])) E.formats[E.rayon] = formats.slice().sort((a, b) => parFormat[b].reduce((s, x) => s + x.v.oui, 0) - parFormat[a].reduce((s, x) => s + x.v.oui, 0))[0];
     const fCh = E.formats[E.rayon];
-    const refsDe = f => E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && (tdbFormat(d.l) || tdbFormat(d.groupe) || {}).cle === f).map(d => d.l);
+    const refsDe = f => E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && (tdbFormat(d.l, E.rayon) || tdbFormat(d.groupe, E.rayon) || {}).cle === f).map(d => d.l);
     c2.corps.before(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Format' }, formats.map(f =>
       el('button', { class: 'basculer', 'aria-pressed': String(f === fCh), title: refsDe(f).join(' · '), onclick: () => { E.formats[E.rayon] = f; actualiser(); } }, f))));
     const lignesF = parFormat[fCh].sort((a, b) => b.dn - a.dn || a.marque.localeCompare(b.marque));

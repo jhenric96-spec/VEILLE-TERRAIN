@@ -15,7 +15,7 @@
    - 1er prix = prix le plus fréquent (> 17 F), le plus bas en cas d'égalité ; prix moyen sur les mêmes relevés ;
    - part de linéaire = somme par visite de round(facing / facing total du segment, 2) ÷ visites où le segment a des
      facings ; parts supérieures à 100 % écartées (saisies aberrantes). */
-const TDB_VERSION = 7;
+const TDB_VERSION = 8;
 const TDB_PRIX_MIN = 17;
 
 // Marques commerciales : nom du groupe Kobo sans le format ; regroupements validés à la main ici
@@ -42,14 +42,16 @@ const TDB_REGROUPEMENTS = [
 const TDB_CLASSES_FORMAT = [[90, 110, '10 cl'], [120, 130, '12,5 cl'], [170, 180, '17,5 cl'], [190, 210, '20 cl'], [225, 260, '25 cl'],
   [290, 360, '33 cl'], [450, 620, '50 cl'], [700, 800, '75 cl'], [950, 1050, '1 L'], [1200, 1600, '1,5 L'], [4000, 5000, '4,5 L'],
   [9000, 12000, '10 L'], [18000, 20000, '19 L']];
-function tdbFormat(libelle) {
+// Regroupements propres à un rayon (demande du 22/12/2026) : en eau plate, 75 cl verre et 1 L avec le 1,5 L, 4,5 L avec le 10 L
+const TDB_FORMATS_RAYON = { 'EAU PLATE': { '75 cl verre': '1,5 L', '1 L': '1,5 L', '4,5 L': '10 L' } };
+function tdbFormat(libelle, rayon) {
   const s = String(libelle || '').toUpperCase(), m = s.match(/(\d+(?:[,.]\d+)?)\s?(ML|CL|L)\b/);
   if (!m) return null;
   const ml = Math.round(Number(m[1].replace(',', '.')) * (m[2] === 'L' ? 1000 : m[2] === 'CL' ? 10 : 1));
   const c = TDB_CLASSES_FORMAT.find(x => ml >= x[0] && ml <= x[1]);
   const lib = c ? c[2] : ml >= 1000 ? String(ml / 1000).replace('.', ',') + ' L' : String(ml / 10).replace('.', ',') + ' cl';
-  const verre = /VERRE/.test(s);
-  return { cle: lib + (verre ? ' verre' : ''), ml: (c ? (c[0] + c[1]) / 2 : ml) + (verre ? 1 : 0) };
+  const verre = /VERRE/.test(s), cle = lib + (verre ? ' verre' : ''), vers = (TDB_FORMATS_RAYON[rayon] || {})[cle];
+  return vers ? tdbFormat(vers) : { cle, ml: (c ? (c[0] + c[1]) / 2 : ml) + (verre ? 1 : 0) };
 }
 
 function tdbMarque(groupe) {
@@ -128,7 +130,7 @@ function tdbCube(entetes, lignes, dico, source) {
   const formats = {};
   qs.forEach(x => {
     if (x.d.type !== 'produit' || !x.d.marque || !x.d.rayon) return;
-    const f = tdbFormat(x.d.l) || tdbFormat(x.d.groupe);
+    const f = tdbFormat(x.d.l, x.d.rayon) || tdbFormat(x.d.groupe, x.d.rayon);
     if (f) (formats['f|' + x.d.rayon + '|' + f.cle + '|' + x.d.marque] = formats['f|' + x.d.rayon + '|' + f.cle + '|' + x.d.marque] || []).push(x);
   });
 
