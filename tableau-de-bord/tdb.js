@@ -7,6 +7,15 @@
 
 const CONFIG_CLE = 'tdb-config';
 const COULEURS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)'];
+// Courbe de la carte « Présence des marques » : couleur fixe par marque (validée le 22/12/2026 pour l'eau plate),
+// puis, dans les autres rayons, la même suite de couleurs dans l'ordre (nos marques d'abord, puis les concurrents)
+const PALETTE_MARQUES = ['#044ADB', '#00b894', '#8e44ad', '#f2a600', '#e84393'];
+const COULEUR_MARQUE = { KIRENE: '#044ADB', CASAMANCAISE: '#00b894', SEO: '#8e44ad', "O'ROYAL": '#f2a600', "SAMA'O": '#e84393' };
+// Couleurs d'une liste de marques : la couleur fixe de la marque, sinon la première couleur libre de la palette
+function couleursPour(marques) {
+  const prises = new Set(marques.map(m => COULEUR_MARQUE[m]).filter(Boolean)), libres = PALETTE_MARQUES.filter(c => !prises.has(c));
+  return marques.map(m => COULEUR_MARQUE[m] || libres.shift() || 'var(--neutre)');
+}
 const MOIS_COURTS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 const MOIS_LONGS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const NOS_MARQUES = new Set(TDB_SIAGRO);
@@ -57,7 +66,7 @@ const ajoutMois = (m, k) => { const [a, n] = m.split('-').map(Number); const t =
 const ecartMois = (a, b) => { const [x, y] = a.split('-').map(Number), [u, v] = b.split('-').map(Number); return (u * 12 + v) - (x * 12 + y); };
 const casse = s => String(s || '').toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (t, a, b) => a + b.toUpperCase());
 // En jus nectar, Présséa = la gamme 1L, distincte de Présséa 1L 100 %
-const nomMarque = (m, rayon) => (rayon === 'JUS NECTAR' && m === 'PRESSEA' ? 'Présséa 1L' : { KIRENE: 'Kirène', PRESSEA: 'Présséa', 'PRESSEA 100%': 'Présséa 1L 100%', 'CASAMANCAISE LE JUS': 'Casamançaise Le Jus', CASAMANCAISE: 'Casamançaise', "CANDY'UP": "Candy'Up", '3X': '3X' }[m] || casse(m));
+const nomMarque = (m, rayon) => (rayon === 'JUS NECTAR' && m === 'PRESSEA' ? 'Présséa 1L' : { KIRENE: 'Kirène', PRESSEA: 'Présséa', 'PRESSEA 100%': 'Présséa 1L 100%', SEO: 'Séo', 'CASAMANCAISE LE JUS': 'Casamançaise Le Jus', CASAMANCAISE: 'Casamançaise', "CANDY'UP": "Candy'Up", '3X': '3X' }[m] || casse(m));
 const nomRayon = r => casse(r).replace(/\bPet\b/, 'PET');
 
 /* ---------- Infobulle (valeur d'abord, libellé ensuite ; textContent seulement) ---------- */
@@ -275,6 +284,15 @@ function carte(titre, sousTitre, { large, id } = {}) {
     el('div', { class: 'carte-tete' }, el('div', {}, el('h2', {}, titre), sousTitre ? el('p', { class: 'sous' }, sousTitre) : null)), corps);
   return { c, corps };
 }
+// Trois vues au choix (Tableau, Graphique, Courbe) : boutons groupés dans l'en-tête de la carte
+function avecVues(cte, vues, defaut) {
+  const cle = cte.c.id || cte.c.querySelector('h2').textContent;
+  if (!vues.some(v => v.nom === E.vues[cle])) E.vues[cle] = defaut;
+  const groupe = el('div', { class: 'vues', role: 'group', 'aria-label': 'Affichage' }, vues.map(v =>
+    el('button', { class: 'basculer', 'aria-pressed': String(E.vues[cle] === v.nom), onclick: () => { E.vues[cle] = v.nom; actualiser(); } }, v.nom)));
+  cte.c.querySelector('.carte-tete').append(groupe);
+  E.aDessiner.push(() => vues.find(v => v.nom === E.vues[cle]).dessiner(cte.corps));
+}
 function avecBascule(cte, dessiner, table) {
   const cle = cte.c.id || cte.c.querySelector('h2').textContent;
   const bouton = el('button', { class: 'basculer', 'aria-pressed': String(!!E.vues[cle]) }, E.vues[cle] ? 'Graphique' : 'Tableau');
@@ -328,17 +346,32 @@ function actualiser() {
   const c1 = carte(`Présence des marques · ${nomRayon(E.rayon)}`, `Part des visites où la marque est vue · ${periodeTxt} · cliquez une marque pour le détail par enseigne`, { id: 'presence' });
   const items = marques.slice(0, 14).map(x => ({ libelle: nomMarque(x.marque, E.rayon), cle: x.marque, valeur: x.dn, accent: NOS_MARQUES.has(x.marque),
     detail: `${nombre(x.v.oui)} visites sur ${nombre(I.visites)}${Pm[x.marque] !== undefined ? ` · ${fleche(ecartPts(x.dn, Pm[x.marque]))} ${compTxt}` : ''}` }));
-  avecBascule(c1, corps => barres(corps, items, { titre: c1.c.querySelector('h2').textContent, surClic: it => { E.marque = it.cle; actualiser(); } }),
-    () => tableSimple(['Marque', 'Présence', compTxt, 'Visites'], marques.map(x => [nomMarque(x.marque, E.rayon), pct(x.dn), fleche(ecartPts(x.dn, Pm[x.marque])), nombre(x.v.oui)])));
-  if (marques.length > 14) c1.corps.after(el('p', { class: 'note' }, `${marques.length - 14} autres marques dans la vue tableau.`));
+  // Courbe : présence mois par mois sur la période (12 derniers mois si la période fait moins de 3 mois)
+  const moisC = n >= 3 ? Array.from({ length: n }, (_, i) => ajoutMois(du, i)) : Array.from({ length: 12 }, (_, i) => ajoutMois(au, i - 11));
+  const IC = tdbIndicateurs(E.cube, filtre(moisC[0], moisC[moisC.length - 1]), E.dico), moisCo = moisC.filter(m => IC.mois.includes(m));
+  const choix = marques.map(x => x.marque), fixes = choix.filter(m => COULEUR_MARQUE[m]);
+  const marquesC = (fixes.length ? Object.keys(COULEUR_MARQUE).filter(m => choix.includes(m))
+    : choix.filter(m => NOS_MARQUES.has(m)).concat(choix.filter(m => !NOS_MARQUES.has(m)))).slice(0, 5);
+  const coulC = couleursPour(marquesC), seriesC = marquesC.map((m, i) => {
+    const q = IC.q[`r|${E.rayon}|${m}`];
+    return { nom: nomMarque(m, E.rayon), couleur: coulC[i], valeurs: moisCo.map(mm => (q && q.parMois[mm] ? q.parMois[mm].dn : null)) };
+  });
+  const titre1 = c1.c.querySelector('h2').textContent;
+  avecVues(c1, [
+    { nom: 'Tableau', dessiner: corps => corps.replaceChildren(tableSimple(['Marque', 'Présence', compTxt, 'Visites'], marques.map(x => [nomMarque(x.marque, E.rayon), pct(x.dn), fleche(ecartPts(x.dn, Pm[x.marque])), nombre(x.v.oui)]))) },
+    { nom: 'Graphique', dessiner: corps => { barres(corps, items, { titre: titre1, surClic: it => { E.marque = it.cle; actualiser(); } });
+      if (marques.length > 14) corps.append(el('p', { class: 'note' }, `${marques.length - 14} autres marques dans la vue tableau.`)); } },
+    { nom: 'Courbe', dessiner: corps => { courbes(corps, moisCo, seriesC, { titre: `${titre1} · par mois` });
+      corps.append(el('p', { class: 'note' }, n >= 3 ? `Par mois · ${periodeTxt}.` : `Par mois · 12 derniers mois jusqu'à ${nomMoisLong(au)} (période trop courte pour une courbe).`)); } },
+  ], 'Graphique');
   grille.append(c1.c);
 
   // 2. Évolution sur 12 mois (mêmes filtres, hors période)
   const fin12 = au, debut12 = ajoutMois(au, -11), I12 = tdbIndicateurs(E.cube, filtre(debut12, fin12), E.dico);
   const mois12 = Array.from({ length: 12 }, (_, i) => ajoutMois(debut12, i)).filter(m => I12.mois.includes(m));
-  const noms = seriesDuRayon(E.rayon), series = noms.map((m, i) => {
+  const noms = seriesDuRayon(E.rayon), coul12 = couleursPour(noms), series = noms.map((m, i) => {
     const q = I12.q[`r|${E.rayon}|${m}`];
-    return { nom: nomMarque(m, E.rayon), couleur: COULEURS[i], valeurs: mois12.map(mm => (q && q.parMois[mm] ? q.parMois[mm].dn : null)) };
+    return { nom: nomMarque(m, E.rayon), couleur: coul12[i], valeurs: mois12.map(mm => (q && q.parMois[mm] ? q.parMois[mm].dn : null)) };
   });
   const c2 = carte(`Évolution de la présence · ${nomRayon(E.rayon)}`, `Par mois, 12 derniers mois jusqu'à ${nomMoisLong(au)} · nos marques et les premiers concurrents`, { id: 'evolution' });
   avecBascule(c2, corps => courbes(corps, mois12, series, { titre: c2.c.querySelector('h2').textContent }),
