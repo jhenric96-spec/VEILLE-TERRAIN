@@ -1,0 +1,253 @@
+/* ---------- Tableau de bord : agrégats de GMS - AUDIT (22/12/2026) ----------
+   Moteur commun au serveur (données de l'application), à l'ordinateur (historique Kobo, outils/cube-kobo-gms.mjs)
+   et au navigateur (fusion des cubes). Aucun nom de fonction ne commence autrement que par « tdb » : le fichier est
+   chargé dans le même espace que Code.gs.
+
+   Un « cube » additionne les visites par mois × magasin × merchandiser, les relevés positifs par mois × magasin ×
+   question (une réponse NON se déduit du nombre de visites), et le nombre de fois où chaque question a été posée par mois. Tout y est additif (comptes, sommes, histogrammes de prix) : on peut fusionner l'historique
+   Kobo, les archives et l'onglet en cours sans relire les visites.
+
+   Règles de calcul (rapport mensuel de veille, calées sur septembre 2026) :
+   - DN d'une référence = visites où elle est présente / visites ; affichée seulement si la question existait (q > 0) ;
+   - présence d'une marque = visites où au moins une de ses références (ou sa question « PRESENCE ») est à OUI ;
+   - 1er prix = prix le plus fréquent (> 17 F), le plus bas en cas d'égalité ; prix moyen sur les mêmes relevés ;
+   - part de linéaire = somme par visite de round(facing / facing total du segment, 2) ÷ visites où le segment a des
+     facings ; parts supérieures à 100 % écartées (saisies aberrantes). */
+const TDB_VERSION = 2;
+const TDB_PRIX_MIN = 17;
+
+// Marques commerciales : nom du groupe Kobo sans le format ; regroupements validés à la main ici
+const TDB_MARQUES = {
+  'PRESSEA SELECTION 100%': 'PRESSEA', 'PRESSEA FRESH': 'PRESSEA', 'MINI PRESSEA': 'PRESSEA', 'PRESSEA MINI': 'PRESSEA',
+  'LA PETILLANTE KIRENE': 'KIRENE', 'LA PETILLANTE': 'KIRENE', 'KIRENE LA PREMIUM': 'KIRENE',
+  'CASAMANCAISE GAZEUSE': 'CASAMANCAISE', 'SOLEA GAZEUSE': 'SOLEA', '3X ENERGY': '3X', 'AUCHAN PETILLANTE': 'AUCHAN',
+  'TAMPICO CITRUS': 'TAMPICO', 'VALENCIA ABTAL': 'VALENCIA', 'VALENCIA TWIST': 'VALENCIA',
+};
+const TDB_SIAGRO = ['KIRENE', 'PRESSEA', 'CANDIA', "CANDY'UP", 'FAYA'];
+
+function tdbMarque(groupe) {
+  let m = String(groupe || '').toUpperCase().replace(/^PRESENCE\s+/, '')
+    .replace(/\b\d+([,.]\d+)?\s?(L|CL|ML)\b/g, ' ')
+    .replace(/\b(CANETTE|PET|BRIQUE|BRIQUETTE|BERLINGOT|SACHET|NECTAR|VERRE|BOUTEILLE|FORMAT|ENTIER|DEMI|ECREME)\b/g, ' ')
+    .replace(/[()+>]/g, ' ').replace(/\s+/g, ' ').trim().replace(/^JUS (?!$)/, '');
+  if (TDB_MARQUES[m]) return TDB_MARQUES[m];
+  const k = Object.keys(TDB_MARQUES).find(x => m.indexOf(x + ' ') === 0);
+  return k ? TDB_MARQUES[k] : m;
+}
+
+// Rayon : sans accents ni précision entre parenthèses, « JUS NECTAR 1L » de Kobo = « JUS NECTAR » de l'application
+function tdbRayon(r) {
+  return String(r || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s*\(.*$/, '').replace(/^JUS NECTAR 1L$/, 'JUS NECTAR').trim();
+}
+
+// Dictionnaire : [{ l, type: 'produit' | 'groupe' | 'total', rayon, groupe, marque, total }]
+// produits = lignes de l'onglet « Produits GMS » ({rayon, marque (= groupe), produit, total}) ; kobo = structure Kobo
+function tdbDictionnaire(produits, kobo) {
+  const dico = [], vus = {};
+  const ajouter = x => { if (!x.l || vus[x.type + '|' + x.l]) return; vus[x.type + '|' + x.l] = 1; dico.push(x); };
+  (produits || []).forEach(p => {
+    ajouter({ l: p.produit, type: 'produit', rayon: tdbRayon(p.rayon), groupe: p.marque || '', marque: tdbMarque(p.marque || p.produit), total: p.total || '' });
+    if (p.marque) ajouter({ l: p.marque, type: 'groupe', rayon: tdbRayon(p.rayon), groupe: p.marque, marque: tdbMarque(p.marque), total: '' });
+    if (p.total) ajouter({ l: p.total, type: 'total', rayon: tdbRayon(p.rayon), groupe: '', marque: '', total: '' });
+  });
+  (kobo || []).forEach(p => {
+    const rayon = tdbRayon(p.categorie);
+    if (/^(Produit|Parfum)/.test(p.nature)) ajouter({ l: p.question, type: 'produit', rayon, groupe: p.depend_de || '', marque: tdbMarque(p.depend_de || p.question), total: p.total || '' });
+    else ajouter({ l: p.question, type: 'groupe', rayon, groupe: p.question, marque: tdbMarque(p.question), total: '' });
+  });
+  return dico;
+}
+
+const tdbOui = v => /^oui$/i.test(String(v == null ? '' : v).trim());
+const tdbVide = v => v === '' || v === null || v === undefined;
+const tdbNombre = v => { if (tdbVide(v)) return NaN; const n = Number(String(v).replace(',', '.')); return n; };
+function tdbMois(v) {
+  if (v instanceof Date) return isNaN(v) ? '' : v.getFullYear() + '-' + ('0' + (v.getMonth() + 1)).slice(-2);
+  const m = String(v || '').match(/^(\d{4})-(\d{2})/);
+  if (m) return m[1] + '-' + m[2];
+  const f = String(v || '').match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  return f ? f[3] + '-' + f[2] : '';
+}
+
+// Cube vide, au format échangé (tableaux d'index : compact en JSON)
+function tdbVideCube(source) { return { v: TDB_VERSION, source: source || '', mois: [], mag: [], merch: [], q: [], visites: [], faits: [], posees: [] }; }
+
+/* Agrège des lignes au format de l'onglet GMS - AUDIT ou de l'export Excel de Kobo (en-têtes = libellés ;
+   ENSEIGNE et MAGASIN peuvent être répétés : la première valeur non vide compte). */
+function tdbCube(entetes, lignes, dico, source) {
+  const e = entetes.map(x => String(x == null ? '' : x).trim());
+  const cols = k => e.reduce((a, x, i) => (x === k ? a.concat(i) : a), []);
+  // Valeur brute : une date lue dans la Sheet reste une Date (sa forme texte ne donne pas le mois)
+  const brut = (l, idx) => { for (let i = 0; i < idx.length; i++) { const v = l[idx[i]]; if (!tdbVide(v) && String(v).trim() !== '') return v; } return ''; };
+  const premier = (l, idx) => { for (let i = 0; i < idx.length; i++) { const v = l[idx[i]]; if (!tdbVide(v) && String(v).trim() !== '') return String(v).trim(); } return ''; };
+  const iDate = cols('DATE'), iStart = cols('start'), iMerch = cols('NOM MERCHANDISEUR'), iCanal = cols('CANAL'), iEns = cols('ENSEIGNE'), iMag = cols('MAGASIN');
+  const pos = {}; e.forEach((x, i) => { if (!(x in pos)) pos[x] = i; });
+  // Questions présentes dans ces en-têtes
+  const groupeCol = g => (('PRESENCE ' + g) in pos ? pos['PRESENCE ' + g] : g in pos ? pos[g] : -1);
+  const qs = [];
+  dico.forEach(d => {
+    if (d.type === 'produit' && d.l in pos) qs.push({ d, i: pos[d.l], prix: pos['PRIX ' + d.l], facing: pos['FACING ' + d.l], tot: d.total in pos ? pos[d.total] : undefined, g: d.groupe ? groupeCol(d.groupe) : -1 });
+    if (d.type === 'groupe' && d.l in pos) qs.push({ d, i: pos[d.l] });
+    if (d.type === 'total' && d.l in pos) qs.push({ d, i: pos[d.l] });
+  });
+  // Présence d'une marque : tous rayons (m|MARQUE) et par rayon (r|RAYON|MARQUE, ex. Kirène en eau plate)
+  const marques = {};
+  qs.forEach(x => {
+    if (x.d.type === 'total' || !x.d.marque) return;
+    (marques['m|' + x.d.marque] = marques['m|' + x.d.marque] || []).push(x);
+    if (x.d.rayon) (marques['r|' + x.d.rayon + '|' + x.d.marque] = marques['r|' + x.d.rayon + '|' + x.d.marque] || []).push(x);
+  });
+
+  const c = tdbVideCube(source), idx = { mois: {}, mag: {}, merch: {}, q: {} };
+  const index = (dim, cle, val) => { if (!(cle in idx[dim])) { idx[dim][cle] = c[dim].length; c[dim].push(val); } return idx[dim][cle]; };
+  const visites = {}, faits = {}, posees = {};
+  // faits : [oui, partSomme (%), partN, prix] ; total de segment : [visites avec facings, somme des facings totaux, 0, {}]
+  let mk = '', fk = '';
+  const fait = q => { const k = fk + '|' + q; return faits[k] || (faits[k] = [0, 0, 0, {}]); };
+  const poser = q => { const k = mk + '|' + q; posees[k] = (posees[k] || 0) + 1; };
+  lignes.forEach(l => {
+    const mois = tdbMois(brut(l, iDate) || brut(l, iStart));
+    const mag = premier(l, iMag);
+    if (!mois || !mag) return;
+    const ens = premier(l, iEns), canal = premier(l, iCanal), merch = premier(l, iMerch).toUpperCase().replace(/\s+/g, ' ');
+    mk = String(index('mois', mois, mois));
+    fk = mk + '|' + index('mag', mag.toUpperCase(), [mag, ens, canal]);
+    const vk = fk + '|' + index('merch', merch, merch);
+    visites[vk] = (visites[vk] || 0) + 1;
+    const marquesVues = {};
+    qs.forEach(x => {
+      const v = l[x.i], d = x.d;
+      if (d.type === 'total') {
+        const t = tdbNombre(v);
+        if (t > 0) { const f = fait(index('q', 't|' + d.l, ['t', d.l])); f[0]++; f[1] += t; }
+        return;
+      }
+      const demandee = !tdbVide(v) || (x.g >= 0 && !tdbVide(l[x.g]));
+      if (!demandee) return;
+      const qi = index('q', (d.type === 'groupe' ? 'g|' : 'p|') + d.l, [d.type === 'groupe' ? 'g' : 'p', d.l]);
+      poser(qi);
+      if (!tdbOui(v)) return;
+      const f = fait(qi);
+      f[0]++;
+      if (d.marque) { marquesVues['m|' + d.marque] = 1; if (d.rayon) marquesVues['r|' + d.rayon + '|' + d.marque] = 1; }
+      if (d.type !== 'produit') return;
+      const p = x.prix === undefined ? NaN : tdbNombre(l[x.prix]);
+      if (p > TDB_PRIX_MIN) f[3][p] = (f[3][p] || 0) + 1;
+      const fa = x.facing === undefined ? NaN : tdbNombre(l[x.facing]), t = x.tot === undefined ? NaN : tdbNombre(l[x.tot]);
+      if (fa > 0 && t > 0) { const part = Math.round(fa / t * 100); if (part <= 100) { f[1] += part; f[2]++; } }
+    });
+    Object.keys(marques).forEach(m => {
+      if (!marques[m].some(x => !tdbVide(l[x.i]) || (x.g >= 0 && !tdbVide(l[x.g])))) return;
+      const qi = index('q', m, m.split('|'));
+      poser(qi);
+      if (marquesVues[m]) fait(qi)[0]++;
+    });
+  });
+  return tdbSortie(c, visites, faits, posees);
+}
+function tdbSortie(c, visites, faits, posees) {
+  Object.keys(visites).forEach(k => c.visites.push(k.split('|').map(Number).concat(visites[k])));
+  Object.keys(faits).forEach(k => {
+    const f = faits[k], prix = [];
+    Object.keys(f[3]).forEach(p => prix.push(Number(p), f[3][p]));
+    c.faits.push(k.split('|').map(Number).concat(f.slice(0, 3), prix.length ? [prix] : []));
+  });
+  Object.keys(posees).forEach(k => c.posees.push(k.split('|').map(Number).concat(posees[k])));
+  return c;
+}
+
+// Additionne des cubes (dimensions réindexées par libellé)
+function tdbFusion(cubes) {
+  const c = tdbVideCube(cubes.map(x => x.source).filter(Boolean).join(' + ')), idx = { mois: {}, mag: {}, merch: {}, q: {} };
+  const cle = (dim, val) => (dim === 'mag' ? String(val[0]).toUpperCase() : dim === 'q' ? val.join('|') : String(val));
+  const index = (dim, val) => { const k = cle(dim, val); if (!(k in idx[dim])) { idx[dim][k] = c[dim].length; c[dim].push(val); } return idx[dim][k]; };
+  const visites = {}, faits = {}, posees = {};
+  cubes.forEach(x => {
+    const m = {}; ['mois', 'mag', 'merch', 'q'].forEach(dim => { m[dim] = x[dim].map(v => index(dim, v)); });
+    x.visites.forEach(v => { const k = [m.mois[v[0]], m.mag[v[1]], m.merch[v[2]]].join('|'); visites[k] = (visites[k] || 0) + v[3]; });
+    x.faits.forEach(f => {
+      const k = [m.mois[f[0]], m.mag[f[1]], m.q[f[2]]].join('|');
+      const a = faits[k] || (faits[k] = [0, 0, 0, {}]);
+      for (let i = 0; i < 3; i++) a[i] += f[3 + i];
+      const p = f[6] || [];
+      for (let i = 0; i < p.length; i += 2) a[3][p[i]] = (a[3][p[i]] || 0) + p[i + 1];
+    });
+    (x.posees || []).forEach(p => { const k = m.mois[p[0]] + '|' + m.q[p[1]]; posees[k] = (posees[k] || 0) + p[2]; });
+  });
+  return tdbSortie(c, visites, faits, posees);
+}
+
+// Découpe un cube par année (historique Kobo : chaque année est chargée seulement si la période la demande)
+function tdbParAnnee(c) {
+  const res = {};
+  const de = mi => String(c.mois[mi]).slice(0, 4);
+  const pour = a => res[a] || (res[a] = { v: c.v, source: c.source + ' ' + a, mois: c.mois, mag: c.mag, merch: c.merch, q: c.q, visites: [], faits: [], posees: [] });
+  c.visites.forEach(v => pour(de(v[0])).visites.push(v));
+  c.faits.forEach(f => pour(de(f[0])).faits.push(f));
+  c.posees.forEach(p => pour(de(p[0])).posees.push(p));
+  Object.keys(res).forEach(a => { res[a] = tdbFusion([res[a]]); res[a].source = c.source + ' ' + a; });
+  return res;
+}
+
+// Dictionnaire de l'application complété par celui de Kobo (produits retirés depuis)
+function tdbDicoFusion(a, b) {
+  const vus = {}; a.forEach(x => { vus[x.type + '|' + x.l] = 1; });
+  return a.concat((b || []).filter(x => !vus[x.type + '|' + x.l]));
+}
+
+/* Indicateurs d'un cube filtré. filtre : { du: 'AAAA-MM', au: 'AAAA-MM', canaux: [], enseignes: [], magasins: [], merch: [] }
+   (listes vides = tout). Le filtre merchandiser retient les mois × magasins qu'il a visités (les relevés ne sont pas
+   ventilés par merchandiser : un magasin n'a presque toujours qu'un merchandiser par mois).
+   Renvoie { visites, magasins, mois: [...], q: { 'p|KIRENE 33CL': { oui, posees, visites, dn, prix: {mode, moy, min, max, n},
+   lineaire, parMois: { 'AAAA-MM': { oui, visites, dn, prixMode, lineaire } } } } } */
+function tdbIndicateurs(c, filtre, dico) {
+  filtre = filtre || {};
+  const dans = (liste, v) => !liste || !liste.length || liste.indexOf(v) >= 0;
+  const moisOk = c.mois.map(m => (!filtre.du || m >= filtre.du) && (!filtre.au || m <= filtre.au));
+  const magOk = c.mag.map(([nom, ens, canal]) => dans(filtre.canaux, canal) && dans(filtre.enseignes, ens) && dans(filtre.magasins, nom));
+  const merchOk = c.merch.map(m => dans(filtre.merch, m));
+  const paire = {}, visMois = {}, mags = {}, magMois = {};
+  let visites = 0;
+  c.visites.forEach(([mi, gi, ri, n]) => {
+    if (!moisOk[mi] || !magOk[gi] || !merchOk[ri]) return;
+    paire[mi + '|' + gi] = 1; visites += n; visMois[mi] = (visMois[mi] || 0) + n; mags[gi] = 1;
+  });
+  const totalDe = {}; (dico || []).forEach(d => { if (d.type === 'produit' && d.total) totalDe['p|' + d.l] = 't|' + d.total; });
+  const res = {}, tot = {};
+  const acc = (o, k) => o[k] || (o[k] = { oui: 0, ps: 0, pn: 0, prix: {}, parMois: {} });
+  c.faits.forEach(f => {
+    if (!paire[f[0] + '|' + f[1]]) return;
+    const q = c.q[f[2]], k = q.join('|'), a = acc(q[0] === 't' ? tot : res, k), m = c.mois[f[0]];
+    const pm = a.parMois[m] || (a.parMois[m] = { oui: 0, ps: 0, pn: 0, prix: {} });
+    [a, pm].forEach(x => { x.oui += f[3]; x.ps += f[4]; x.pn += f[5]; const p = f[6] || []; for (let i = 0; i < p.length; i += 2) x.prix[p[i]] = (x.prix[p[i]] || 0) + p[i + 1]; });
+  });
+  const poseesQ = {}, poseesQM = {};
+  c.posees.forEach(([mi, qi, n]) => { if (!moisOk[mi]) return; const q = c.q[qi], k = q.join('|'); poseesQ[k] = (poseesQ[k] || 0) + n; (poseesQM[k] = poseesQM[k] || {})[c.mois[mi]] = 1; });
+  // Prix : 1er prix (le plus relevé), médiane et fourchette habituelle (10 % – 90 % des relevés, hors saisies extrêmes)
+  const stats = h => {
+    let n = 0, s = 0, mode = null, nm = 0, min = null, max = null;
+    const ps = Object.keys(h).map(Number).sort((x, y) => x - y);
+    ps.forEach(p => { const k = h[p]; n += k; s += p * k; if (k > nm) { nm = k; mode = p; } if (min === null) min = p; max = p; });
+    const quantile = f => { let c = 0; for (const p of ps) { c += h[p]; if (c >= f * n) return p; } return null; };
+    return { n, moy: n ? Math.round(s / n) : null, mode, min, max, p10: n ? quantile(0.1) : null, med: n ? quantile(0.5) : null, p90: n ? quantile(0.9) : null };
+  };
+  const visDe = m => visMois[c.mois.indexOf(m)] || 0;
+  const sortie = { visites, magasins: Object.keys(mags).length, mois: c.mois.filter((m, i) => visMois[i]).sort(), q: {}, totaux: {} };
+  Object.keys(res).forEach(k => {
+    const a = res[k], t = tot[totalDe[k]];
+    const lin = (x, tt) => (tt && tt.oui && x.pn ? Math.round(x.ps / tt.oui) : null);
+    const o = { oui: a.oui, posees: poseesQ[k] || 0, visites, dn: visites ? Math.round(a.oui / visites * 1000) / 10 : null, prix: stats(a.prix), lineaire: lin(a, t), parMois: {} };
+    Object.keys(a.parMois).forEach(m => {
+      const x = a.parMois[m], v = visDe(m), tm = t && t.parMois[m];
+      o.parMois[m] = { oui: x.oui, visites: v, dn: v ? Math.round(x.oui / v * 1000) / 10 : null, prixMode: stats(x.prix).mode, prixMoy: stats(x.prix).moy, prixMed: stats(x.prix).med, lineaire: lin(x, tm) };
+    });
+    // Mois où la question existait sans aucune réponse OUI : DN à 0 (et non absente)
+    Object.keys(poseesQM[k] || {}).forEach(m => { if (!o.parMois[m] && visDe(m)) o.parMois[m] = { oui: 0, visites: visDe(m), dn: 0, prixMode: null, prixMoy: null, lineaire: null }; });
+    sortie.q[k] = o;
+  });
+  Object.keys(poseesQ).forEach(k => { if (!sortie.q[k] && visites) sortie.q[k] = { oui: 0, posees: poseesQ[k], visites, dn: 0, prix: stats({}), lineaire: null, parMois: {} }; });
+  Object.keys(tot).forEach(k => { sortie.totaux[k] = { visites: tot[k].oui, moyenne: tot[k].oui ? Math.round(tot[k].ps / tot[k].oui) : null }; });
+  return sortie;
+}
+
+if (typeof module !== 'undefined') module.exports = { tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };

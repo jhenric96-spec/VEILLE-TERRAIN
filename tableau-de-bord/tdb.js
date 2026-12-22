@@ -1,0 +1,406 @@
+/* Tableaux de bord VEILLE TERRAIN — GMS (22/12/2026).
+   Lit les chiffres agrégés du serveur (action « tableauBord », clé de lecture) : historique Kobo par année, archives et
+   onglet GMS - AUDIT. Tous les calculs passent par le moteur commun (moteur.js = serveur/Tableau.gs), recalé sur le
+   rapport mensuel de veille. Aucune donnée dans ce fichier : l'adresse du serveur et la clé arrivent par le lien
+   d'accès (#u=…&k=…), gardées sur l'appareil. */
+'use strict';
+
+const CONFIG_CLE = 'tdb-config';
+const COULEURS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)'];
+const MOIS_COURTS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
+const MOIS_LONGS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
+const NOS_MARQUES = new Set(TDB_SIAGRO);
+const PERIODES = [['1m', 'Dernier mois'], ['3m', '3 derniers mois'], ['6m', '6 derniers mois'], ['12m', '12 derniers mois'], ['annee', 'Année en cours'], ['perso', 'Personnalisée']];
+
+const E = {
+  config: null, cubes: {}, annees: new Set(), disponibles: [], dico: [], cube: null, chargement: false,
+  periode: '3m', du: '', au: '', canal: '', enseigne: '', magasin: '', merch: '', rayon: '', marque: '', reference: '',
+  tri: { col: 'dn', sens: -1 }, nosSeules: false, vues: {},
+};
+
+/* ---------- Outils ---------- */
+function el(tag, attrs, ...enfants) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+    else if (k === 'class') n.className = v;
+    else n.setAttribute(k, v === true ? '' : v);
+  }
+  for (const e of enfants.flat()) if (e !== null && e !== undefined && e !== false) n.append(e.nodeType ? e : document.createTextNode(String(e)));
+  return n;
+}
+const NS = 'http://www.w3.org/2000/svg';
+function sv(tag, attrs, ...enfants) {
+  const n = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined) n.setAttribute(k, v);
+  for (const e of enfants.flat()) if (e !== null && e !== undefined) n.append(e.nodeType ? e : document.createTextNode(String(e)));
+  return n;
+}
+const pct = v => (v === null || v === undefined ? '–' : `${Math.round(v)} %`);
+const prixF = v => (v === null || v === undefined ? '–' : `${Math.round(v).toLocaleString('fr-FR')} F`);
+const nombre = v => Number(v || 0).toLocaleString('fr-FR');
+const ecartPts = (a, b) => (a === null || a === undefined || b === null || b === undefined ? null : Math.round((a - b) * 10) / 10);
+const fleche = d => (d === null ? '' : d > 0 ? `▲ +${String(d).replace('.', ',')} pt` : d < 0 ? `▼ ${String(d).replace('.', ',')} pt` : '= stable');
+const nomMois = m => { const [a, n] = m.split('-'); return `${MOIS_COURTS[Number(n) - 1]} ${a.slice(2)}`; };
+const nomMoisLong = m => { const [a, n] = m.split('-'); return `${MOIS_LONGS[Number(n) - 1]} ${a}`; };
+const ajoutMois = (m, k) => { const [a, n] = m.split('-').map(Number); const t = a * 12 + n - 1 + k; return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`; };
+const ecartMois = (a, b) => { const [x, y] = a.split('-').map(Number), [u, v] = b.split('-').map(Number); return (u * 12 + v) - (x * 12 + y); };
+const casse = s => String(s || '').toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (t, a, b) => a + b.toUpperCase());
+const nomMarque = m => ({ KIRENE: 'Kirène', PRESSEA: 'Présséa', 'CASAMANCAISE LE JUS': 'Casamançaise Le Jus', CASAMANCAISE: 'Casamançaise', "CANDY'UP": "Candy'Up", '3X': '3X' }[m] || casse(m));
+const nomRayon = r => casse(r).replace(/\bPet\b/, 'PET');
+
+/* ---------- Infobulle (valeur d'abord, libellé ensuite ; textContent seulement) ---------- */
+const bulle = document.getElementById('infobulle');
+function montrerBulle(ev, titre, lignes) {
+  bulle.replaceChildren(el('div', { class: 't' }, titre), ...lignes.map(([c, v, l]) => el('div', { class: 'l' }, c ? el('i', { style: `background:${c}` }) : null, el('b', {}, v), el('span', { class: 'discret' }, l || ''))));
+  bulle.hidden = false;
+  const r = bulle.getBoundingClientRect(), x = ev.clientX + 14, y = ev.clientY + 14;
+  bulle.style.left = `${Math.min(x, window.innerWidth - r.width - 8)}px`;
+  bulle.style.top = `${y + r.height > window.innerHeight - 8 ? ev.clientY - r.height - 10 : y}px`;
+}
+const cacherBulle = () => { bulle.hidden = true; };
+
+/* ---------- Connexion et chargement ---------- */
+function lireConfig() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('u') && h.get('k')) {
+    localStorage.setItem(CONFIG_CLE, JSON.stringify({ url: h.get('u'), cle: h.get('k') }));
+    history.replaceState(null, '', location.pathname + location.search);   // la clé ne reste pas dans l'adresse
+  }
+  try { return JSON.parse(localStorage.getItem(CONFIG_CLE) || 'null'); } catch (e) { return null; }
+}
+function ecranConnexion(message) {
+  const url = el('input', { type: 'url', placeholder: 'https://script.google.com/macros/s/…/exec', 'aria-label': 'Adresse du serveur' });
+  const cle = el('input', { type: 'password', placeholder: 'Clé de lecture', 'aria-label': 'Clé de lecture' });
+  document.getElementById('tdb').replaceChildren(el('section', { class: 'connexion' },
+    el('h2', {}, 'Accès aux tableaux de bord'),
+    el('p', { class: 'discret' }, 'Ouvrez le lien d\'accès fourni par votre responsable, ou saisissez l\'adresse du serveur et la clé de lecture.'),
+    message ? el('p', { class: 'erreur' }, message) : null,
+    url, cle,
+    el('button', { onclick: () => { localStorage.setItem(CONFIG_CLE, JSON.stringify({ url: url.value.trim(), cle: cle.value.trim() })); demarrer(); } }, 'Ouvrir')));
+}
+async function charger(annees) {
+  const manquantes = annees.filter(a => !E.annees.has(a));
+  if (!manquantes.length && E.cube) return;
+  E.chargement = true; etat();
+  try {
+    const rep = await fetch(E.config.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'tableauBord', jeton: E.config.cle, annees: [...new Set([...E.annees, ...manquantes])] }) });
+    const j = await rep.json();
+    if (!j.ok) throw new Error(j.erreur || 'refus du serveur');
+    // Chaque source remplace sa version précédente (l'onglet en cours est renvoyé à chaque appel)
+    for (const c of j.cubes) E.cubes[c.source] = c;
+    manquantes.forEach(a => E.annees.add(a));
+    E.disponibles = j.disponibles || [];
+    E.dico = j.dico || [];
+    E.cube = tdbFusion(Object.values(E.cubes));
+    E.maj = new Date();
+  } finally { E.chargement = false; etat(); }
+}
+function etat() {
+  const n = E.cube ? E.cube.visites.reduce((s, v) => s + v[3], 0) : 0;
+  document.getElementById('etat').textContent = E.chargement ? 'Chargement des données…'
+    : E.cube ? `${nombre(n)} visites chargées · mis à jour à ${E.maj.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}` : '';
+  document.getElementById('tdb').classList.toggle('chargement', E.chargement && !!E.cube);
+}
+
+/* ---------- Période et filtres ---------- */
+function bornes() {
+  const mois = E.cube.mois.slice().sort(), dernier = mois[mois.length - 1];
+  if (E.periode === 'perso' && E.du && E.au) return [E.du <= E.au ? E.du : E.au, E.du <= E.au ? E.au : E.du];
+  if (E.periode === 'annee') return [dernier.slice(0, 4) + '-01', dernier];
+  const n = { '1m': 1, '3m': 3, '6m': 6, '12m': 12 }[E.periode] || 3;
+  return [ajoutMois(dernier, 1 - n), dernier];
+}
+function filtre(du, au, sauf) {
+  return { du, au, canaux: E.canal ? [E.canal] : [], enseignes: E.enseigne && sauf !== 'enseigne' ? [E.enseigne] : [],
+    magasins: E.magasin && sauf !== 'enseigne' ? [E.magasin] : [], merch: E.merch ? [E.merch] : [] };
+}
+// Années à charger pour la période et sa période de comparaison (et les 12 mois de l'évolution)
+function anneesUtiles(du, au) {
+  const debut = ajoutMois(du, -Math.max(ecartMois(du, au) + 1, 12)), res = [];
+  for (let a = Number(debut.slice(0, 4)); a <= Number(au.slice(0, 4)); a++) res.push(String(a));
+  return res.filter(a => !E.disponibles.length || E.disponibles.includes(a) || a >= String(new Date().getFullYear()));
+}
+
+function barreFiltres(du, au) {
+  const mags = E.cube.mag;
+  const options = (vals, actuel, tous) => [el('option', { value: '' }, tous), ...vals.map(v => el('option', { value: v, selected: v === actuel }, casse(v)))];
+  const uniques = a => [...new Set(a.filter(Boolean))].sort((x, y) => x.localeCompare(y, 'fr'));
+  const canaux = uniques(mags.map(m => m[2]));
+  const enseignes = uniques(mags.filter(m => !E.canal || m[2] === E.canal).map(m => m[1]));
+  const magasins = uniques(mags.filter(m => (!E.canal || m[2] === E.canal) && (!E.enseigne || m[1] === E.enseigne)).map(m => m[0]));
+  const changer = (cle, reinit = []) => ev => { E[cle] = ev.target.value; reinit.forEach(k => { E[k] = ''; }); actualiser(); };
+  const mois = E.cube.mois.slice().sort().reverse();
+  const champ = (lib, ctrl) => el('div', { class: 'filtre' }, el('label', {}, lib, ctrl));
+  const sel = (attrs, opts) => el('select', attrs, opts);
+  const rayons = rayonsDisponibles();
+  return el('section', { class: 'filtres', 'aria-label': 'Filtres' },
+    champ('Période', sel({ onchange: ev => { E.periode = ev.target.value; if (E.periode === 'perso') { E.du = du; E.au = au; } actualiser(); } }, PERIODES.map(([v, l]) => el('option', { value: v, selected: v === E.periode }, l)))),
+    E.periode === 'perso' ? [
+      champ('Du', sel({ onchange: ev => { E.du = ev.target.value; actualiser(); } }, mois.map(m => el('option', { value: m, selected: m === du }, nomMoisLong(m))))),
+      champ('Au', sel({ onchange: ev => { E.au = ev.target.value; actualiser(); } }, mois.map(m => el('option', { value: m, selected: m === au }, nomMoisLong(m))))),
+    ] : null,
+    champ('Canal', sel({ onchange: changer('canal', ['enseigne', 'magasin']) }, options(canaux, E.canal, 'Tous'))),
+    champ('Enseigne', sel({ onchange: changer('enseigne', ['magasin']) }, options(enseignes, E.enseigne, 'Toutes'))),
+    champ('Magasin', sel({ onchange: changer('magasin') }, options(magasins, E.magasin, 'Tous'))),
+    champ('Merchandiser', sel({ onchange: changer('merch') }, options(uniques(E.cube.merch), E.merch, 'Tous'))),
+    (E.canal || E.enseigne || E.magasin || E.merch) ? el('button', { class: 'lien-reinit', onclick: () => { E.canal = E.enseigne = E.magasin = E.merch = ''; actualiser(); } }, 'Tout afficher') : null,
+    el('div', { class: 'rayons', role: 'group', 'aria-label': 'Rayon' }, rayons.map(r => el('button', { 'aria-pressed': String(r === E.rayon), onclick: () => { E.rayon = r; E.marque = ''; E.reference = ''; actualiser(); } }, nomRayon(r)))));
+}
+
+/* ---------- Données dérivées ---------- */
+function rayonsDisponibles() {
+  const vus = new Set(E.cube.q.filter(q => q[0] === 'r').map(q => q[1]));
+  const ordre = [...new Set(E.dico.filter(d => d.type === 'produit' && d.rayon).map(d => d.rayon))];
+  return ordre.filter(r => vus.has(r)).concat([...vus].filter(r => !ordre.includes(r)));
+}
+function marquesDuRayon(I, rayon) {
+  const res = [];
+  for (const [k, v] of Object.entries(I.q)) {
+    const p = k.split('|');
+    if (p[0] === 'r' && p[1] === rayon && v.posees > 0) res.push({ marque: p[2], dn: v.dn, v });
+  }
+  return res.sort((a, b) => b.dn - a.dn || a.marque.localeCompare(b.marque));
+}
+// Couleurs des courbes : nos marques d'abord, puis les concurrents classés sur toutes les données chargées du rayon
+// (classement stable : un filtre ne repeint pas les courbes)
+function seriesDuRayon(rayon) {
+  if (!E.vues.rangs || E.vues.rangs.cube !== E.cube) E.vues.rangs = { cube: E.cube, parRayon: {} };
+  if (!E.vues.rangs.parRayon[rayon]) {
+    const tout = marquesDuRayon(tdbIndicateurs(E.cube, {}, E.dico), rayon).map(x => x.marque);
+    E.vues.rangs.parRayon[rayon] = tout.filter(m => NOS_MARQUES.has(m)).concat(tout.filter(m => !NOS_MARQUES.has(m))).slice(0, 4);
+  }
+  return E.vues.rangs.parRayon[rayon];
+}
+
+/* ---------- Graphiques ---------- */
+// Barres horizontales classées : nos marques en bleu Kirène, les autres en gris ; valeur au bout de la barre
+function barres(conteneur, items, { titre, max = 100, format = pct, surClic } = {}) {
+  const W = Math.max(conteneur.clientWidth, 280), lib = Math.min(170, W * 0.34), droite = 52, h = 18, pas = 30, H = items.length * pas + 8;
+  const x = v => lib + (W - lib - droite) * Math.max(0, Math.min(1, (v || 0) / max));
+  const svg = sv('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': titre });
+  items.forEach((it, i) => {
+    const y = 4 + i * pas, x1 = x(it.valeur), lb = it.libelle.length > 24 ? it.libelle.slice(0, 23) + '…' : it.libelle;
+    const larg = Math.max(0, x1 - lib), r = Math.min(4, larg);
+    const g = sv('g', { class: 'cible', tabindex: 0, role: 'listitem', 'aria-label': `${it.libelle} : ${format(it.valeur)}` },
+      sv('rect', { x: 0, y: y - 4, width: W, height: pas, fill: 'transparent' }),
+      sv('text', { x: lib - 8, y: y + h / 2 + 4, 'text-anchor': 'end', style: it.accent ? 'fill:var(--encre);font-weight:600' : null }, lb),
+      larg > 0 ? sv('path', { class: 'barre', fill: it.accent ? 'var(--kirene)' : 'var(--neutre)',
+        d: `M${lib},${y} h${larg - r} a${r},${r} 0 0 1 ${r},${r} v${h - 2 * r} a${r},${r} 0 0 1 ${-r},${r} h${-(larg - r)} z` }) : null,
+      sv('text', { class: 'val', x: x1 + 6, y: y + h / 2 + 4 }, format(it.valeur)));
+    const montrer = ev => { g.classList.add('survol'); montrerBulle(ev, it.libelle, [[null, format(it.valeur), it.detail || '']]); };
+    g.addEventListener('pointermove', montrer);
+    g.addEventListener('pointerleave', () => { g.classList.remove('survol'); cacherBulle(); });
+    g.addEventListener('focus', () => { const b = g.getBoundingClientRect(); montrer({ clientX: b.left + lib, clientY: b.top }); });
+    g.addEventListener('blur', () => { g.classList.remove('survol'); cacherBulle(); });
+    if (surClic) { g.style.cursor = 'pointer'; g.addEventListener('click', () => surClic(it)); g.addEventListener('keydown', ev => { if (ev.key === 'Enter') surClic(it); }); }
+    svg.append(g);
+  });
+  conteneur.replaceChildren(svg);
+}
+
+// Courbes mensuelles sur un seul axe ; réticule qui suit le mois le plus proche ; noms en bout de courbe s'ils ne se chevauchent pas
+function courbes(conteneur, mois, series, { titre, format = pct, min = 0, max = 100 } = {}) {
+  const W = Math.max(conteneur.clientWidth, 280), H = 230, g = 40, d = series.length > 1 ? 118 : 52, hT = 12, b = 26;
+  const vals = series.flatMap(s => s.valeurs.filter(v => v !== null && v !== undefined));
+  if (!vals.length) { conteneur.replaceChildren(el('p', { class: 'vide' }, 'Pas de relevé sur la période.')); return; }
+  if (max === null) {   // échelle « ronde » pour les prix
+    const lo = Math.min(...vals), hi = Math.max(...vals), pas0 = Math.pow(10, Math.floor(Math.log10(Math.max(hi - lo, 10))));
+    min = Math.max(0, Math.floor(lo / pas0) * pas0 - pas0); max = Math.ceil(hi / pas0) * pas0 + pas0;
+  }
+  const X = i => g + (mois.length === 1 ? (W - g - d) / 2 : i * (W - g - d) / (mois.length - 1));
+  const Y = v => hT + (H - hT - b) * (1 - (v - min) / (max - min || 1));
+  const svg = sv('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': titre });
+  for (let k = 0; k <= 4; k++) {
+    const v = min + (max - min) * k / 4, y = Y(v);
+    svg.append(sv('line', { class: k ? 'grille-l' : 'axe', x1: g, x2: W - d + 6, y1: y, y2: y }), sv('text', { x: g - 6, y: y + 4, 'text-anchor': 'end' }, format(v)));
+  }
+  const pasLib = Math.max(1, Math.ceil(mois.length / Math.max(2, Math.floor((W - g - d) / 52))));
+  mois.forEach((m, i) => { if ((mois.length - 1 - i) % pasLib === 0) svg.append(sv('text', { x: X(i), y: H - 8, 'text-anchor': 'middle' }, nomMois(m))); });
+  const fins = [];
+  series.forEach(s => {
+    let chemin = '', leve = true;
+    s.valeurs.forEach((v, i) => { if (v === null || v === undefined) { leve = true; return; } chemin += `${leve ? 'M' : 'L'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`; leve = false; });
+    svg.append(sv('path', { d: chemin, fill: 'none', stroke: s.couleur, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }));
+    const iFin = s.valeurs.map((v, i) => (v === null || v === undefined ? -1 : i)).filter(i => i >= 0).pop();
+    if (iFin !== undefined) {
+      svg.append(sv('circle', { cx: X(iFin), cy: Y(s.valeurs[iFin]), r: 4, fill: s.couleur, stroke: 'var(--surface)', 'stroke-width': 2 }));
+      fins.push({ s, x: X(iFin), y: Y(s.valeurs[iFin]), v: s.valeurs[iFin] });
+    }
+  });
+  // Noms en bout de courbe seulement s'ils sont bien séparés (sinon légende + infobulle)
+  fins.sort((a, c) => a.y - c.y);
+  const separes = fins.every((f, i) => !i || f.y - fins[i - 1].y >= 14);
+  if (separes) fins.forEach(f => svg.append(sv('text', { class: 'val', x: f.x + 8, y: f.y + 4 }, series.length > 1 ? `${f.s.nom} ${format(f.v)}` : format(f.v))));
+  // Réticule
+  const reticule = sv('line', { x1: 0, x2: 0, y1: hT, y2: H - b, stroke: 'var(--axe)', 'stroke-width': 1, visibility: 'hidden' });
+  const zone = sv('rect', { x: g, y: 0, width: W - g - d + 6, height: H - b, fill: 'transparent', tabindex: 0, 'aria-label': `${titre} : survol pour les valeurs` });
+  const montrer = (ev, i) => {
+    reticule.setAttribute('x1', X(i)); reticule.setAttribute('x2', X(i)); reticule.setAttribute('visibility', 'visible');
+    montrerBulle(ev, nomMoisLong(mois[i]), series.map(s => [s.couleur, format(s.valeurs[i]), s.nom]));
+  };
+  zone.addEventListener('pointermove', ev => {
+    const r = svg.getBoundingClientRect(), xs = (ev.clientX - r.left) * W / r.width;
+    let i = 0; mois.forEach((m, k) => { if (Math.abs(X(k) - xs) < Math.abs(X(i) - xs)) i = k; });
+    montrer(ev, i);
+  });
+  zone.addEventListener('pointerleave', () => { reticule.setAttribute('visibility', 'hidden'); cacherBulle(); });
+  zone.addEventListener('focus', () => { const r = svg.getBoundingClientRect(); montrer({ clientX: r.right - d, clientY: r.top + 20 }, mois.length - 1); });
+  zone.addEventListener('blur', () => { reticule.setAttribute('visibility', 'hidden'); cacherBulle(); });
+  svg.append(reticule, zone);
+  const legende = series.length > 1 ? el('div', { class: 'legende' }, series.map(s => el('span', {}, el('i', { style: `background:${s.couleur}` }), s.nom))) : null;
+  conteneur.replaceChildren(...[legende, svg].filter(Boolean));
+}
+
+// Vue tableau de chaque graphique (les valeurs restent lisibles sans survol)
+function tableSimple(entetes, lignes) {
+  return el('div', { class: 'tableau-wrap' }, el('table', {}, el('thead', {}, el('tr', {}, entetes.map((t, i) => el('th', { class: i ? null : 'g' }, t)))),
+    el('tbody', {}, lignes.map(l => el('tr', {}, l.map((v, i) => el('td', { class: i ? null : 'g' }, v)))))));
+}
+function carte(titre, sousTitre, { large, id } = {}) {
+  const corps = el('div', { class: 'corps' });
+  const c = el('section', { class: 'carte' + (large ? ' large' : ''), id },
+    el('div', { class: 'carte-tete' }, el('div', {}, el('h2', {}, titre), sousTitre ? el('p', { class: 'sous' }, sousTitre) : null)), corps);
+  return { c, corps };
+}
+function avecBascule(cte, dessiner, table) {
+  const cle = cte.c.id || cte.c.querySelector('h2').textContent;
+  const bouton = el('button', { class: 'basculer', 'aria-pressed': String(!!E.vues[cle]) }, E.vues[cle] ? 'Graphique' : 'Tableau');
+  bouton.addEventListener('click', () => { E.vues[cle] = !E.vues[cle]; actualiser(); });
+  cte.c.querySelector('.carte-tete').append(bouton);
+  E.aDessiner.push(() => (E.vues[cle] ? cte.corps.replaceChildren(table()) : dessiner(cte.corps)));
+}
+
+/* ---------- Vue GMS ---------- */
+function tuile(lib, val, delta, nous) {
+  return el('div', { class: 'tuile' + (nous ? ' nous' : '') }, el('div', { class: 'lib' }, lib), el('div', { class: 'val' }, val), el('div', { class: 'delta' }, delta || '\u00a0'));
+}
+function actualiser() {
+  if (!E.cube || !E.cube.mois.length) { document.getElementById('tdb').replaceChildren(el('p', { class: 'vide' }, 'Aucune visite reçue pour le moment.')); return; }
+  const [du, au] = bornes(), n = ecartMois(du, au) + 1, pdu = ajoutMois(du, -n), pau = ajoutMois(du, -1);
+  const utiles = anneesUtiles(du, au);
+  if (utiles.some(a => !E.annees.has(a) && (E.disponibles.includes(a)))) { charger(utiles).then(actualiser).catch(err => alert('Chargement impossible : ' + err.message)); }
+  const I = tdbIndicateurs(E.cube, filtre(du, au), E.dico), P = tdbIndicateurs(E.cube, filtre(pdu, pau), E.dico);
+  const rayons = rayonsDisponibles();
+  if (!rayons.includes(E.rayon)) E.rayon = rayons[0] || '';
+  const periodeTxt = du === au ? nomMoisLong(du) : `${nomMoisLong(du)} → ${nomMoisLong(au)}`, compTxt = `vs ${pdu === pau ? nomMoisLong(pdu) : `${nomMois(pdu)} → ${nomMois(pau)}`}`;
+  E.aDessiner = [];
+  const main = document.getElementById('tdb');
+  const enfants = [barreFiltres(du, au)];
+  if (!I.visites) { main.replaceChildren(...enfants, el('p', { class: 'vide' }, `Aucune visite pour ces filtres (${periodeTxt}).`)); return; }
+
+  // Indicateurs : visites, magasins, puis chacune de nos marques dans son rayon principal
+  const tuiles = [tuile(`Visites · ${periodeTxt}`, nombre(I.visites), P.visites ? `${compTxt} : ${nombre(P.visites)}` : ''),
+    tuile('Magasins visités', nombre(I.magasins), P.magasins ? `${compTxt} : ${nombre(P.magasins)}` : '')];
+  for (const m of TDB_SIAGRO) {
+    let best = null;
+    for (const [k, v] of Object.entries(I.q)) { const p = k.split('|'); if (p[0] === 'r' && p[2] === m && v.posees && (!best || v.posees > best.v.posees)) best = { r: p[1], v, k }; }
+    if (!best) continue;
+    const prev = P.q[best.k];
+    tuiles.push(tuile(`Présence ${nomMarque(m)} · ${nomRayon(best.r).toLowerCase()}`, pct(best.v.dn), prev ? `${fleche(ecartPts(best.v.dn, prev.dn))} ${compTxt}` : '', true));
+  }
+  enfants.push(el('section', { class: 'tuiles', 'aria-label': 'Indicateurs clés' }, tuiles));
+
+  const grille = el('div', { class: 'grille' });
+  // 1. Présence des marques dans le rayon
+  const marques = marquesDuRayon(I, E.rayon), Pm = Object.fromEntries(marquesDuRayon(P, E.rayon).map(x => [x.marque, x.dn]));
+  if (!E.marque || !marques.some(x => x.marque === E.marque)) E.marque = (marques.find(x => NOS_MARQUES.has(x.marque)) || marques[0] || {}).marque || '';
+  const c1 = carte(`Présence des marques · ${nomRayon(E.rayon)}`, `Part des visites où la marque est vue · ${periodeTxt} · cliquez une marque pour le détail par enseigne`, { id: 'presence' });
+  const items = marques.slice(0, 14).map(x => ({ libelle: nomMarque(x.marque), cle: x.marque, valeur: x.dn, accent: NOS_MARQUES.has(x.marque),
+    detail: `${nombre(x.v.oui)} visites sur ${nombre(I.visites)}${Pm[x.marque] !== undefined ? ` · ${fleche(ecartPts(x.dn, Pm[x.marque]))} ${compTxt}` : ''}` }));
+  avecBascule(c1, corps => barres(corps, items, { titre: c1.c.querySelector('h2').textContent, surClic: it => { E.marque = it.cle; actualiser(); } }),
+    () => tableSimple(['Marque', 'Présence', compTxt, 'Visites'], marques.map(x => [nomMarque(x.marque), pct(x.dn), fleche(ecartPts(x.dn, Pm[x.marque])), nombre(x.v.oui)])));
+  if (marques.length > 14) c1.corps.after(el('p', { class: 'note' }, `${marques.length - 14} autres marques dans la vue tableau.`));
+  grille.append(c1.c);
+
+  // 2. Évolution sur 12 mois (mêmes filtres, hors période)
+  const fin12 = au, debut12 = ajoutMois(au, -11), I12 = tdbIndicateurs(E.cube, filtre(debut12, fin12), E.dico);
+  const mois12 = Array.from({ length: 12 }, (_, i) => ajoutMois(debut12, i)).filter(m => I12.mois.includes(m));
+  const noms = seriesDuRayon(E.rayon), series = noms.map((m, i) => {
+    const q = I12.q[`r|${E.rayon}|${m}`];
+    return { nom: nomMarque(m), couleur: COULEURS[i], valeurs: mois12.map(mm => (q && q.parMois[mm] ? q.parMois[mm].dn : null)) };
+  });
+  const c2 = carte(`Évolution de la présence · ${nomRayon(E.rayon)}`, `Par mois, 12 derniers mois jusqu'à ${nomMoisLong(au)} · nos marques et les 3 premiers concurrents`, { id: 'evolution' });
+  avecBascule(c2, corps => courbes(corps, mois12, series, { titre: c2.c.querySelector('h2').textContent }),
+    () => tableSimple(['Mois', ...series.map(s => s.nom)], mois12.map((m, i) => [nomMoisLong(m), ...series.map(s => pct(s.valeurs[i]))])));
+  grille.append(c2.c);
+
+  // 3. Présence de la marque choisie par enseigne
+  if (E.marque) {
+    const ens = [...new Set(E.cube.mag.filter(m => !E.canal || m[2] === E.canal).map(m => m[1]).filter(Boolean))];
+    const parEns = ens.map(e0 => {
+      const f = filtre(du, au, 'enseigne'); f.enseignes = [e0];
+      const x = tdbIndicateurs(E.cube, f, E.dico), q = x.q[`r|${E.rayon}|${E.marque}`];
+      return { libelle: casse(e0), valeur: q ? q.dn : 0, visites: x.visites, magasins: x.magasins, accent: true };   // une seule série : une seule couleur
+    }).filter(x => x.visites >= 3).sort((a, b) => b.valeur - a.valeur);
+    const c3 = carte(`${nomMarque(E.marque)} par enseigne`, `Présence en ${nomRayon(E.rayon).toLowerCase()} · ${periodeTxt} · enseignes avec au moins 3 visites`, { id: 'enseignes' });
+    avecBascule(c3, corps => (parEns.length ? barres(corps, parEns.map(x => Object.assign(x, { detail: `${nombre(x.visites)} visites · ${x.magasins} magasin(s)` })), { titre: c3.c.querySelector('h2').textContent })
+      : corps.replaceChildren(el('p', { class: 'vide' }, 'Pas assez de visites.'))),
+    () => tableSimple(['Enseigne', 'Présence', 'Visites', 'Magasins'], parEns.map(x => [x.libelle, pct(x.valeur), nombre(x.visites), x.magasins])));
+    grille.append(c3.c);
+  }
+  enfants.push(grille);
+
+  // 4. Références du rayon : DN, prix, linéaire
+  const refs = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon).map(d => {
+    const q = I.q['p|' + d.l], p = P.q['p|' + d.l];
+    if (!q || !q.posees) return null;
+    return { d, ref: d.l, marque: d.marque, dn: q.dn, evol: p && p.posees ? ecartPts(q.dn, p.dn) : null, prix1: q.prix.mode, prixMed: q.prix.med, fourchette: q.prix.p10, f2: q.prix.p90, n: q.prix.n, lin: q.lineaire, q };
+  }).filter(Boolean).filter(r => !E.nosSeules || NOS_MARQUES.has(r.marque));
+  const col = E.tri.col;
+  refs.sort((a, b) => ((a[col] ?? -1) < (b[col] ?? -1) ? -1 : (a[col] ?? -1) > (b[col] ?? -1) ? 1 : 0) * E.tri.sens || a.ref.localeCompare(b.ref));
+  const c4 = carte(`Références · ${nomRayon(E.rayon)}`, `${periodeTxt} · DN = part des visites où la référence est présente · 1er prix = prix le plus relevé · linéaire = part des facings du segment`, { large: true, id: 'references' });
+  const bNos = el('button', { class: 'basculer', 'aria-pressed': String(E.nosSeules) }, E.nosSeules ? 'Toutes les marques' : 'Nos marques seulement');
+  bNos.addEventListener('click', () => { E.nosSeules = !E.nosSeules; actualiser(); });
+  c4.c.querySelector('.carte-tete').append(bNos);
+  const colonnes = [['ref', 'Référence'], ['marque', 'Marque'], ['dn', 'DN'], ['evol', compTxt], ['prix1', '1er prix'], ['prixMed', 'Prix médian'], ['fourchette', 'Fourchette habituelle'], ['lin', 'Linéaire'], ['n', 'Relevés de prix']];
+  const fmt = { ref: v => v, marque: nomMarque, dn: pct, evol: fleche, prix1: prixF, prixMed: prixF, fourchette: (v, r) => (v === null ? '–' : v === r.f2 ? prixF(v) : `${Math.round(v).toLocaleString('fr-FR')} – ${prixF(r.f2)}`), lin: pct, n: nombre };
+  c4.corps.append(el('div', { class: 'tableau-wrap' }, el('table', {},
+    el('thead', {}, el('tr', {}, colonnes.map(([k, t], i) => el('th', { class: i < 2 ? 'g' : null, 'aria-sort': col === k ? (E.tri.sens < 0 ? 'descending' : 'ascending') : null,
+      onclick: () => { E.tri = { col: k, sens: col === k ? -E.tri.sens : (i < 2 ? 1 : -1) }; actualiser(); } }, t)))),
+    el('tbody', {}, refs.map(r => el('tr', { class: [NOS_MARQUES.has(r.marque) ? 'nous' : '', r.ref === E.reference ? 'choisi' : ''].join(' ').trim() || null, tabindex: 0,
+      onclick: () => { E.reference = E.reference === r.ref ? '' : r.ref; actualiser(); document.getElementById('detail')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); },
+      onkeydown: ev => { if (ev.key === 'Enter') ev.currentTarget.click(); } },
+      colonnes.map(([k], i) => el('td', { class: i < 2 ? 'g' : null }, fmt[k](r[k], r)))))))));
+  if (!refs.length) c4.corps.replaceChildren(el('p', { class: 'vide' }, 'Aucune référence relevée.'));
+  c4.corps.append(el('p', { class: 'note' }, 'Cliquez une référence pour son évolution sur 12 mois. Fourchette habituelle = 80 % des prix relevés (les 10 % les plus bas et les plus hauts, souvent des erreurs de saisie, sont écartés). Prix au-dessus de 17 F seulement ; parts de linéaire supérieures à 100 % écartées.'));
+  enfants.push(el('div', { class: 'grille' }, c4.c));
+
+  // 5. Détail d'une référence : DN et 1er prix par mois (deux graphiques, jamais deux axes)
+  const R = refs.find(r => r.ref === E.reference);
+  if (R) {
+    const q12 = I12.q['p|' + R.ref] || { parMois: {} };
+    const g2 = el('div', { class: 'grille', id: 'detail' });
+    const cd = carte(`${R.ref} · DN par mois`, `12 derniers mois jusqu'à ${nomMoisLong(au)}`, { id: 'detail-dn' });
+    avecBascule(cd, corps => courbes(corps, mois12, [{ nom: R.ref, couleur: 'var(--s1)', valeurs: mois12.map(m => (q12.parMois[m] ? q12.parMois[m].dn : null)) }], { titre: cd.c.querySelector('h2').textContent }),
+      () => tableSimple(['Mois', 'DN'], mois12.map(m => [nomMoisLong(m), pct(q12.parMois[m] && q12.parMois[m].dn)])));
+    const cp = carte(`${R.ref} · 1er prix par mois`, 'Prix le plus relevé chaque mois', { id: 'detail-prix' });
+    avecBascule(cp, corps => courbes(corps, mois12, [{ nom: R.ref, couleur: 'var(--s1)', valeurs: mois12.map(m => (q12.parMois[m] ? q12.parMois[m].prixMode : null)) }], { titre: cp.c.querySelector('h2').textContent, format: prixF, max: null }),
+      () => tableSimple(['Mois', '1er prix', 'Prix médian'], mois12.map(m => [nomMoisLong(m), prixF(q12.parMois[m] && q12.parMois[m].prixMode), prixF(q12.parMois[m] && q12.parMois[m].prixMed)])));
+    g2.append(cd.c, cp.c);
+    enfants.push(g2);
+  }
+  const sources = Object.keys(E.cubes).map(s => s.replace(/^GMS - AUDIT - archive /, 'archive ')).sort().join(', ');
+  enfants.push(el('p', { class: 'note' }, `Sources : ${sources}. Filtre merchandiser : magasins et mois qu'il a visités.`));
+  main.replaceChildren(...enfants);
+  E.aDessiner.forEach(f => f());
+}
+
+/* ---------- Démarrage ---------- */
+let attente = null;
+window.addEventListener('resize', () => { clearTimeout(attente); attente = setTimeout(() => { if (E.cube) actualiser(); }, 200); });
+async function demarrer() {
+  E.config = lireConfig();
+  if (!E.config || !E.config.url || !E.config.cle) { ecranConnexion(); return; }
+  const an = new Date().getFullYear();
+  try { await charger([String(an - 1), String(an)]); }
+  catch (err) {
+    if (/clé/i.test(err.message)) { localStorage.removeItem(CONFIG_CLE); ecranConnexion('Clé refusée par le serveur.'); return; }
+    document.getElementById('tdb').replaceChildren(el('p', { class: 'erreur' }, `Chargement impossible : ${err.message}. Vérifiez la connexion puis rechargez la page.`));
+    return;
+  }
+  actualiser();
+}
+if (!window.__TDB_TEST) demarrer();

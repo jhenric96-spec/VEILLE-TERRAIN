@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>VEILLE TERRAIN · Tableaux de bord</title>
+<link rel="icon" href="../icone-192.png">
+<link rel="stylesheet" href="tdb.css">
+</head>
+<body>
+<header class="entete">
+  <img src="../logo-siagro.png" alt="SIAGRO" class="logo">
+  <div class="titre-app"><strong>VEILLE TERRAIN</strong><span>Tableaux de bord</span></div>
+  <nav class="onglets-tdb" aria-label="Tableaux de bord">
+    <button class="actif" aria-current="page">GMS</button>
+    <button disabled title="Prochaine étape">TRADI.</button>
+    <button disabled title="Prochaine étape">Frigos</button>
+    <button disabled title="Prochaine étape">Activité terrain</button>
+  </nav>
+  <span id="etat" class="etat"></span>
+</header>
+<main id="tdb"></main>
+<div id="infobulle" class="infobulle" role="tooltip" hidden></div>
+<!-- Moteur de calcul commun au serveur (serveur/Tableau.gs, copié ici à la publication) -->
+<script src="moteur.js"></script>
+<script src="tdb.js"></script>
+</body>
+</html>
