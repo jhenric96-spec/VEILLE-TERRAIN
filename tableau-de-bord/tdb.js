@@ -14,7 +14,7 @@ const PERIODES = [['1m', 'Dernier mois'], ['3m', '3 derniers mois'], ['6m', '6 d
 
 const E = {
   config: null, cubes: {}, annees: new Set(), disponibles: [], dico: [], cube: null, chargement: false,
-  periode: '3m', du: '', au: '', canal: '', enseigne: '', magasin: '', merch: '', rayon: '', marque: '', reference: '',
+  periode: '3m', du: '', au: '', canal: '', enseigne: '', magasin: '', rayon: '', marque: '', reference: '',
   tri: { col: 'dn', sens: -1 }, nosSeules: false, vues: {},
 };
 
@@ -116,7 +116,7 @@ function bornes() {
 }
 function filtre(du, au, sauf) {
   return { du, au, canaux: E.canal ? [E.canal] : [], enseignes: E.enseigne && sauf !== 'enseigne' ? [E.enseigne] : [],
-    magasins: E.magasin && sauf !== 'enseigne' ? [E.magasin] : [], merch: E.merch ? [E.merch] : [] };
+    magasins: E.magasin && sauf !== 'enseigne' ? [E.magasin] : [] };
 }
 // Années à charger pour la période et sa période de comparaison (et les 12 mois de l'évolution)
 function anneesUtiles(du, au) {
@@ -134,10 +134,11 @@ function barreFiltres(du, au) {
   const magasins = uniques(mags.filter(m => (!E.canal || m[2] === E.canal) && (!E.enseigne || m[1] === E.enseigne)).map(m => m[0]));
   const changer = (cle, reinit = []) => ev => { E[cle] = ev.target.value; reinit.forEach(k => { E[k] = ''; }); actualiser(); };
   const mois = E.cube.mois.slice().sort().reverse();
-  const champ = (lib, ctrl) => el('div', { class: 'filtre' }, el('label', {}, lib, ctrl));
+  const champ = (lib, ctrl, souple) => el('label', { class: 'filtre' + (souple ? ' souple' : '') }, el('span', {}, lib), ctrl);
   const sel = (attrs, opts) => el('select', attrs, opts);
   const rayons = rayonsDisponibles();
-  return el('section', { class: 'filtres', 'aria-label': 'Filtres' },
+  // Une seule ligne centrée (libellé à gauche de chaque liste), puis les rayons
+  return el('section', { class: 'filtres', 'aria-label': 'Filtres' }, el('div', { class: 'ligne-filtres' },
     champ('Période', sel({ onchange: ev => { E.periode = ev.target.value; if (E.periode === 'perso') { E.du = du; E.au = au; } actualiser(); } }, PERIODES.map(([v, l]) => el('option', { value: v, selected: v === E.periode }, l)))),
     E.periode === 'perso' ? [
       champ('Du', sel({ onchange: ev => { E.du = ev.target.value; actualiser(); } }, mois.map(m => el('option', { value: m, selected: m === du }, nomMoisLong(m))))),
@@ -145,9 +146,8 @@ function barreFiltres(du, au) {
     ] : null,
     champ('Canal', sel({ onchange: changer('canal', ['enseigne', 'magasin']) }, options(canaux, E.canal, 'Tous'))),
     champ('Enseigne', sel({ onchange: changer('enseigne', ['magasin']) }, options(enseignes, E.enseigne, 'Toutes'))),
-    champ('Magasin', sel({ onchange: changer('magasin') }, options(magasins, E.magasin, 'Tous'))),
-    champ('Merchandiser', sel({ onchange: changer('merch') }, options(uniques(E.cube.merch), E.merch, 'Tous'))),
-    (E.canal || E.enseigne || E.magasin || E.merch) ? el('button', { class: 'lien-reinit', onclick: () => { E.canal = E.enseigne = E.magasin = E.merch = ''; actualiser(); } }, 'Tout afficher') : null,
+    champ('Magasin', sel({ onchange: changer('magasin') }, options(magasins, E.magasin, 'Tous')), true),
+    (E.canal || E.enseigne || E.magasin) ? el('button', { class: 'lien-reinit', title: 'Tout afficher (retirer canal, enseigne et magasin)', 'aria-label': 'Tout afficher', onclick: () => { E.canal = E.enseigne = E.magasin = ''; actualiser(); } }, '✕') : null),
     el('div', { class: 'rayons', role: 'group', 'aria-label': 'Rayon' }, rayons.map(r => el('button', { 'aria-pressed': String(r === E.rayon), onclick: () => { E.rayon = r; E.marque = ''; E.reference = ''; actualiser(); } }, nomRayon(r)))));
 }
 
@@ -387,7 +387,7 @@ function actualiser() {
     enfants.push(g2);
   }
   const sources = Object.keys(E.cubes).map(s => s.replace(/^GMS - AUDIT - archive /, 'archive ')).sort().join(', ');
-  enfants.push(el('p', { class: 'note' }, `Sources : ${sources}. Filtre merchandiser : magasins et mois qu'il a visités.`));
+  enfants.push(el('p', { class: 'note' }, `Sources : ${sources}.`));
   main.replaceChildren(...enfants);
   E.aDessiner.forEach(f => f());
 }
