@@ -15,7 +15,7 @@
    - 1er prix = prix le plus fréquent (> 17 F), le plus bas en cas d'égalité ; prix moyen sur les mêmes relevés ;
    - part de linéaire = somme par visite de round(facing / facing total du segment, 2) ÷ visites où le segment a des
      facings ; parts supérieures à 100 % écartées (saisies aberrantes). */
-const TDB_VERSION = 5;
+const TDB_VERSION = 6;
 const TDB_PRIX_MIN = 17;
 
 // Marques commerciales : nom du groupe Kobo sans le format ; regroupements validés à la main ici
@@ -30,10 +30,10 @@ const TDB_SIAGRO = ['KIRENE', 'PRESSEA', 'PRESSEA 100%', 'CANDIA', "CANDY'UP", '
 
 /* Présences regroupées sur plusieurs rayons (tuiles du haut, demande du 22/12/2026) : une visite compte si au moins
    une des références retenues est présente. Kirène = eau plate en PET (tout sauf le verre) + La Pétillante en PET ;
-   Présséa = 1L (hors Sélection 100 %) + canettes 25 cl + Fresh 33 cl PET. */
+   Présséa = toutes ses références (1L, Sélection 100 %, canettes 25 cl, Fresh 33 cl PET, Mini briquettes). */
 const TDB_REGROUPEMENTS = [
   { cle: 'KIRENE', regle: d => d.marque === 'KIRENE' && !/VERRE/.test(d.l) && (d.rayon === 'EAU PLATE' || (d.rayon === 'EAU GAZEUSE' && /PETILLANTE/.test(d.l))) },
-  { cle: 'PRESSEA', regle: d => ['PRESSEA 1L', 'PRESSEA 25CL CANETTE', 'PRESSEA FRESH 25CL CANETTE', 'PRESSEA FRESH 33CL PET'].indexOf(d.groupe) >= 0 },
+  { cle: 'PRESSEA', regle: d => ['PRESSEA 1L', 'PRESSEA SELECTION 100% 1L', 'PRESSEA 25CL CANETTE', 'PRESSEA FRESH 25CL CANETTE', 'PRESSEA FRESH 33CL PET', 'MINI PRESSEA 200ML BRIQUETTE'].indexOf(d.groupe) >= 0 },
 ];
 
 function tdbMarque(groupe) {

@@ -13,7 +13,7 @@ const NOS_MARQUES = new Set(TDB_SIAGRO);
 // Tuiles du haut (ordre et libellés validés le 22/12/2026)
 const TUILES = [
   { cle: 'c|KIRENE', lib: 'Présence Kirène', detail: 'Eau plate en PET (33 cl, 0,5 L, 1,5 L, 10 L, 19 L) et La Pétillante en PET' },
-  { cle: 'c|PRESSEA', lib: 'Présence Présséa', detail: 'Présséa 1L (hors Sélection 100 %), canettes 25 cl et Fresh 33 cl PET' },
+  { cle: 'c|PRESSEA', lib: 'Présence Présséa', detail: 'Présséa 1L, Sélection 100 % 1L, canettes 25 cl, Fresh 33 cl PET et Mini Présséa 200 ml' },
   { cle: 'r|LAIT BLANC|CANDIA', lib: 'Présence Candia · lait blanc', detail: 'Rayon lait blanc' },
   { cle: "r|LAIT AROMATISE|CANDY'UP", lib: "Présence Candy'Up · lait aromatisé", detail: 'Rayon lait aromatisé' },
   { cle: 'r|BOISSON ENERGISANTE|FAYA', lib: 'Présence Faya · boisson énergisante', detail: 'Rayon boisson énergisante' },
