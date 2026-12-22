@@ -43,6 +43,7 @@ const nombre = v => Number(v || 0).toLocaleString('fr-FR');
 const ecartPts = (a, b) => (a === null || a === undefined || b === null || b === undefined ? null : Math.round((a - b) * 10) / 10);
 const fleche = d => (d === null ? '' : d > 0 ? `▲ +${String(d).replace('.', ',')} pt` : d < 0 ? `▼ ${String(d).replace('.', ',')} pt` : '= stable');
 const nomMois = m => { const [a, n] = m.split('-'); return `${MOIS_COURTS[Number(n) - 1]} ${a.slice(2)}`; };
+const nomMoisListe = m => { const [a, n] = m.split('-'); return `${MOIS_COURTS[Number(n) - 1]} ${a}`; }; // listes Du / Au : place comptée
 const nomMoisLong = m => { const [a, n] = m.split('-'); return `${MOIS_LONGS[Number(n) - 1]} ${a}`; };
 const ajoutMois = (m, k) => { const [a, n] = m.split('-').map(Number); const t = a * 12 + n - 1 + k; return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`; };
 const ecartMois = (a, b) => { const [x, y] = a.split('-').map(Number), [u, v] = b.split('-').map(Number); return (u * 12 + v) - (x * 12 + y); };
@@ -125,7 +126,7 @@ function anneesUtiles(du, au) {
   return res.filter(a => !E.disponibles.length || E.disponibles.includes(a) || a >= String(new Date().getFullYear()));
 }
 
-function barreFiltres(du, au) {
+function barreFiltres(du, au, chiffres) {
   const mags = E.cube.mag;
   const options = (vals, actuel, tous) => [el('option', { value: '' }, tous), ...vals.map(v => el('option', { value: v, selected: v === actuel }, casse(v)))];
   const uniques = a => [...new Set(a.filter(Boolean))].sort((x, y) => x.localeCompare(y, 'fr'));
@@ -138,17 +139,17 @@ function barreFiltres(du, au) {
   const sel = (attrs, opts) => el('select', attrs, opts);
   const rayons = rayonsDisponibles();
   // Une seule ligne centrée (libellé à gauche de chaque liste), puis les rayons
-  return el('section', { class: 'filtres', 'aria-label': 'Filtres' }, el('div', { class: 'ligne-filtres' },
+  return el('section', { class: 'filtres', 'aria-label': 'Filtres' }, chiffres || null, el('div', { class: 'filtres-droite' }, el('div', { class: 'ligne-filtres' },
     champ('Période', sel({ onchange: ev => { E.periode = ev.target.value; if (E.periode === 'perso') { E.du = du; E.au = au; } actualiser(); } }, PERIODES.map(([v, l]) => el('option', { value: v, selected: v === E.periode }, l)))),
     E.periode === 'perso' ? [
-      champ('Du', sel({ onchange: ev => { E.du = ev.target.value; actualiser(); } }, mois.map(m => el('option', { value: m, selected: m === du }, nomMoisLong(m))))),
-      champ('Au', sel({ onchange: ev => { E.au = ev.target.value; actualiser(); } }, mois.map(m => el('option', { value: m, selected: m === au }, nomMoisLong(m))))),
+      champ('Du', sel({ onchange: ev => { E.du = ev.target.value; actualiser(); } }, mois.map(m => el('option', { value: m, selected: m === du }, nomMoisListe(m))))),
+      champ('Au', sel({ onchange: ev => { E.au = ev.target.value; actualiser(); } }, mois.map(m => el('option', { value: m, selected: m === au }, nomMoisListe(m))))),
     ] : null,
-    champ('Canal', sel({ onchange: changer('canal', ['enseigne', 'magasin']) }, options(canaux, E.canal, 'Tous'))),
-    champ('Enseigne', sel({ onchange: changer('enseigne', ['magasin']) }, options(enseignes, E.enseigne, 'Toutes'))),
+    champ('Canal', sel({ onchange: changer('canal', ['enseigne', 'magasin']) }, options(canaux, E.canal, 'Tous')), true),
+    champ('Enseigne', sel({ onchange: changer('enseigne', ['magasin']) }, options(enseignes, E.enseigne, 'Toutes')), true),
     champ('Magasin', sel({ onchange: changer('magasin') }, options(magasins, E.magasin, 'Tous')), true),
     (E.canal || E.enseigne || E.magasin) ? el('button', { class: 'lien-reinit', title: 'Tout afficher (retirer canal, enseigne et magasin)', 'aria-label': 'Tout afficher', onclick: () => { E.canal = E.enseigne = E.magasin = ''; actualiser(); } }, '✕') : null),
-    el('div', { class: 'rayons', role: 'group', 'aria-label': 'Rayon' }, rayons.map(r => el('button', { 'aria-pressed': String(r === E.rayon), onclick: () => { E.rayon = r; E.marque = ''; E.reference = ''; actualiser(); } }, nomRayon(r)))));
+    el('div', { class: 'rayons', role: 'group', 'aria-label': 'Rayon' }, rayons.map(r => el('button', { 'aria-pressed': String(r === E.rayon), onclick: () => { E.rayon = r; E.marque = ''; E.reference = ''; actualiser(); } }, nomRayon(r))))));
 }
 
 /* ---------- Données dérivées ---------- */
@@ -289,12 +290,16 @@ function actualiser() {
   const periodeTxt = du === au ? nomMoisLong(du) : `${nomMoisLong(du)} → ${nomMoisLong(au)}`, compTxt = `vs ${pdu === pau ? nomMoisLong(pdu) : `${nomMois(pdu)} → ${nomMois(pau)}`}`;
   E.aDessiner = [];
   const main = document.getElementById('tdb');
-  const enfants = [barreFiltres(du, au)];
+  // Visites et magasins : à gauche des filtres, l'un au-dessus de l'autre
+  const chiffre = (lib, val, delta, titre) => el('div', { class: 'chiffre', title: titre || '' }, el('div', { class: 'l1' }, el('span', { class: 'lib' }, lib), el('b', {}, val)), el('div', { class: 'delta' }, delta || '\u00a0'));
+  const chiffres = el('div', { class: 'chiffres', 'aria-label': 'Volume de la période' },
+    chiffre('Visites', nombre(I.visites), P.visites ? `période préc. : ${nombre(P.visites)}` : '', `${periodeTxt} · ${compTxt}`),
+    chiffre('Magasins visités', nombre(I.magasins), P.magasins ? `période préc. : ${nombre(P.magasins)}` : '', `${periodeTxt} · ${compTxt}`));
+  const enfants = [barreFiltres(du, au, chiffres)];
   if (!I.visites) { main.replaceChildren(...enfants, el('p', { class: 'vide' }, `Aucune visite pour ces filtres (${periodeTxt}).`)); return; }
 
-  // Indicateurs : visites, magasins, puis chacune de nos marques dans son rayon principal
-  const tuiles = [tuile(`Visites · ${periodeTxt}`, nombre(I.visites), P.visites ? `${compTxt} : ${nombre(P.visites)}` : ''),
-    tuile('Magasins visités', nombre(I.magasins), P.magasins ? `${compTxt} : ${nombre(P.magasins)}` : '')];
+  // Indicateurs : chacune de nos marques dans son rayon principal
+  const tuiles = [];
   for (const m of TDB_SIAGRO) {
     let best = null;
     for (const [k, v] of Object.entries(I.q)) { const p = k.split('|'); if (p[0] === 'r' && p[2] === m && v.posees && (!best || v.posees > best.v.posees)) best = { r: p[1], v, k }; }
