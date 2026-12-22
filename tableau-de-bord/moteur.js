@@ -8,12 +8,14 @@
    Kobo, les archives et l'onglet en cours sans relire les visites.
 
    Règles de calcul (rapport mensuel de veille, calées sur septembre 2026) :
-   - DN d'une référence = visites où elle est présente / visites ; affichée seulement si la question existait (q > 0) ;
+   - DN d'une référence = visites où elle est présente / visites où sa question existait (mois où elle était
+     posée ; à la fusion, les visites d'une source (Kobo, application, archive) qui ne la posait pas ce mois-là sont
+     retirées : « nonPosees », ex. FAYA absente du questionnaire Kobo) ;
    - présence d'une marque = visites où au moins une de ses références (ou sa question « PRESENCE ») est à OUI ;
    - 1er prix = prix le plus fréquent (> 17 F), le plus bas en cas d'égalité ; prix moyen sur les mêmes relevés ;
    - part de linéaire = somme par visite de round(facing / facing total du segment, 2) ÷ visites où le segment a des
      facings ; parts supérieures à 100 % écartées (saisies aberrantes). */
-const TDB_VERSION = 2;
+const TDB_VERSION = 3;
 const TDB_PRIX_MIN = 17;
 
 // Marques commerciales : nom du groupe Kobo sans le format ; regroupements validés à la main ici
@@ -70,7 +72,7 @@ function tdbMois(v) {
 }
 
 // Cube vide, au format échangé (tableaux d'index : compact en JSON)
-function tdbVideCube(source) { return { v: TDB_VERSION, source: source || '', mois: [], mag: [], merch: [], q: [], visites: [], faits: [], posees: [] }; }
+function tdbVideCube(source) { return { v: TDB_VERSION, source: source || '', mois: [], mag: [], merch: [], q: [], visites: [], faits: [], posees: [], nonPosees: [] }; }
 
 /* Agrège des lignes au format de l'onglet GMS - AUDIT ou de l'export Excel de Kobo (en-têtes = libellés ;
    ENSEIGNE et MAGASIN peuvent être répétés : la première valeur non vide compte). */
@@ -145,7 +147,7 @@ function tdbCube(entetes, lignes, dico, source) {
   });
   return tdbSortie(c, visites, faits, posees);
 }
-function tdbSortie(c, visites, faits, posees) {
+function tdbSortie(c, visites, faits, posees, nonPosees) {
   Object.keys(visites).forEach(k => c.visites.push(k.split('|').map(Number).concat(visites[k])));
   Object.keys(faits).forEach(k => {
     const f = faits[k], prix = [];
@@ -153,6 +155,7 @@ function tdbSortie(c, visites, faits, posees) {
     c.faits.push(k.split('|').map(Number).concat(f.slice(0, 3), prix.length ? [prix] : []));
   });
   Object.keys(posees).forEach(k => c.posees.push(k.split('|').map(Number).concat(posees[k])));
+  Object.keys(nonPosees || {}).forEach(k => c.nonPosees.push(k.split('|').map(Number).concat(nonPosees[k])));
   return c;
 }
 
@@ -161,9 +164,10 @@ function tdbFusion(cubes) {
   const c = tdbVideCube(cubes.map(x => x.source).filter(Boolean).join(' + ')), idx = { mois: {}, mag: {}, merch: {}, q: {} };
   const cle = (dim, val) => (dim === 'mag' ? String(val[0]).toUpperCase() : dim === 'q' ? val.join('|') : String(val));
   const index = (dim, val) => { const k = cle(dim, val); if (!(k in idx[dim])) { idx[dim][k] = c[dim].length; c[dim].push(val); } return idx[dim][k]; };
-  const visites = {}, faits = {}, posees = {};
+  const visites = {}, faits = {}, posees = {}, nonPosees = {}, mapes = [];
   cubes.forEach(x => {
     const m = {}; ['mois', 'mag', 'merch', 'q'].forEach(dim => { m[dim] = x[dim].map(v => index(dim, v)); });
+    mapes.push(m);
     x.visites.forEach(v => { const k = [m.mois[v[0]], m.mag[v[1]], m.merch[v[2]]].join('|'); visites[k] = (visites[k] || 0) + v[3]; });
     x.faits.forEach(f => {
       const k = [m.mois[f[0]], m.mag[f[1]], m.q[f[2]]].join('|');
@@ -173,18 +177,34 @@ function tdbFusion(cubes) {
       for (let i = 0; i < p.length; i += 2) a[3][p[i]] = (a[3][p[i]] || 0) + p[i + 1];
     });
     (x.posees || []).forEach(p => { const k = m.mois[p[0]] + '|' + m.q[p[1]]; posees[k] = (posees[k] || 0) + p[2]; });
+    (x.nonPosees || []).forEach(p => { const k = [m.mois[p[0]], m.mag[p[1]], m.q[p[2]]].join('|'); nonPosees[k] = (nonPosees[k] || 0) + p[3]; });
   });
-  return tdbSortie(c, visites, faits, posees);
+  // Questions qu'une source ne posait pas un mois où une autre les posait : ses visites sortent du dénominateur
+  if (cubes.length > 1) {
+    const poseesMois = {}; // mois -> { q: 1 } toutes sources
+    Object.keys(posees).forEach(k => { const [mi, qi] = k.split('|'); (poseesMois[mi] = poseesMois[mi] || {})[qi] = 1; });
+    cubes.forEach((x, n) => {
+      const mm = mapes[n], chez = {}, vis = {};
+      (x.posees || []).forEach(p => { chez[mm.mois[p[0]] + '|' + mm.q[p[1]]] = 1; });
+      x.visites.forEach(v => { const k = mm.mois[v[0]] + '|' + mm.mag[v[1]]; vis[k] = (vis[k] || 0) + v[3]; });
+      Object.keys(vis).forEach(k => {
+        const mi = k.split('|')[0];
+        Object.keys(poseesMois[mi] || {}).forEach(qi => { if (!chez[mi + '|' + qi]) { const kk = k + '|' + qi; nonPosees[kk] = (nonPosees[kk] || 0) + vis[k]; } });
+      });
+    });
+  }
+  return tdbSortie(c, visites, faits, posees, nonPosees);
 }
 
 // Découpe un cube par année (historique Kobo : chaque année est chargée seulement si la période la demande)
 function tdbParAnnee(c) {
   const res = {};
   const de = mi => String(c.mois[mi]).slice(0, 4);
-  const pour = a => res[a] || (res[a] = { v: c.v, source: c.source + ' ' + a, mois: c.mois, mag: c.mag, merch: c.merch, q: c.q, visites: [], faits: [], posees: [] });
+  const pour = a => res[a] || (res[a] = { v: c.v, source: c.source + ' ' + a, mois: c.mois, mag: c.mag, merch: c.merch, q: c.q, visites: [], faits: [], posees: [], nonPosees: [] });
   c.visites.forEach(v => pour(de(v[0])).visites.push(v));
   c.faits.forEach(f => pour(de(f[0])).faits.push(f));
   c.posees.forEach(p => pour(de(p[0])).posees.push(p));
+  (c.nonPosees || []).forEach(p => pour(de(p[0])).nonPosees.push(p));
   Object.keys(res).forEach(a => { res[a] = tdbFusion([res[a]]); res[a].source = c.source + ' ' + a; });
   return res;
 }
@@ -221,6 +241,18 @@ function tdbIndicateurs(c, filtre, dico) {
     const pm = a.parMois[m] || (a.parMois[m] = { oui: 0, ps: 0, pn: 0, prix: {} });
     [a, pm].forEach(x => { x.oui += f[3]; x.ps += f[4]; x.pn += f[5]; const p = f[6] || []; for (let i = 0; i < p.length; i += 2) x.prix[p[i]] = (x.prix[p[i]] || 0) + p[i + 1]; });
   });
+  const visDe = m => visMois[c.mois.indexOf(m)] || 0;
+  // Visites où la question n'existait pas (filtrées comme les visites)
+  const horsQM = {};
+  (c.nonPosees || []).forEach(([mi, gi, qi, n]) => {
+    if (!paire[mi + '|' + gi]) return;
+    const k = c.q[qi].join('|'), m = c.mois[mi];
+    (horsQM[k] = horsQM[k] || {})[m] = (horsQM[k][m] || 0) + n;
+  });
+  // Dénominateur : visites des mois où la question existait, moins celles des sources qui ne la posaient pas
+  const baseM = (k, m) => Math.max(0, visDe(m) - ((horsQM[k] || {})[m] || 0));
+  const base = k => Object.keys(poseesQM[k] || {}).reduce((n, m) => n + baseM(k, m), 0);
+  const pct = (a, b) => (b ? Math.round(a / b * 1000) / 10 : null);
   const poseesQ = {}, poseesQM = {};
   c.posees.forEach(([mi, qi, n]) => { if (!moisOk[mi]) return; const q = c.q[qi], k = q.join('|'); poseesQ[k] = (poseesQ[k] || 0) + n; (poseesQM[k] = poseesQM[k] || {})[c.mois[mi]] = 1; });
   // Prix : 1er prix (le plus relevé), médiane et fourchette habituelle (10 % – 90 % des relevés, hors saisies extrêmes)
@@ -231,21 +263,20 @@ function tdbIndicateurs(c, filtre, dico) {
     const quantile = f => { let c = 0; for (const p of ps) { c += h[p]; if (c >= f * n) return p; } return null; };
     return { n, moy: n ? Math.round(s / n) : null, mode, min, max, p10: n ? quantile(0.1) : null, med: n ? quantile(0.5) : null, p90: n ? quantile(0.9) : null };
   };
-  const visDe = m => visMois[c.mois.indexOf(m)] || 0;
   const sortie = { visites, magasins: Object.keys(mags).length, mois: c.mois.filter((m, i) => visMois[i]).sort(), q: {}, totaux: {} };
   Object.keys(res).forEach(k => {
     const a = res[k], t = tot[totalDe[k]];
     const lin = (x, tt) => (tt && tt.oui && x.pn ? Math.round(x.ps / tt.oui) : null);
-    const o = { oui: a.oui, posees: poseesQ[k] || 0, visites, dn: visites ? Math.round(a.oui / visites * 1000) / 10 : null, prix: stats(a.prix), lineaire: lin(a, t), parMois: {} };
+    const o = { oui: a.oui, posees: poseesQ[k] || 0, visites: base(k), dn: pct(a.oui, base(k)), prix: stats(a.prix), lineaire: lin(a, t), parMois: {} };
     Object.keys(a.parMois).forEach(m => {
-      const x = a.parMois[m], v = visDe(m), tm = t && t.parMois[m];
-      o.parMois[m] = { oui: x.oui, visites: v, dn: v ? Math.round(x.oui / v * 1000) / 10 : null, prixMode: stats(x.prix).mode, prixMoy: stats(x.prix).moy, prixMed: stats(x.prix).med, lineaire: lin(x, tm) };
+      const x = a.parMois[m], v = baseM(k, m), tm = t && t.parMois[m];
+      o.parMois[m] = { oui: x.oui, visites: v, dn: pct(x.oui, v), prixMode: stats(x.prix).mode, prixMoy: stats(x.prix).moy, prixMed: stats(x.prix).med, lineaire: lin(x, tm) };
     });
     // Mois où la question existait sans aucune réponse OUI : DN à 0 (et non absente)
-    Object.keys(poseesQM[k] || {}).forEach(m => { if (!o.parMois[m] && visDe(m)) o.parMois[m] = { oui: 0, visites: visDe(m), dn: 0, prixMode: null, prixMoy: null, lineaire: null }; });
+    Object.keys(poseesQM[k] || {}).forEach(m => { if (!o.parMois[m] && baseM(k, m)) o.parMois[m] = { oui: 0, visites: baseM(k, m), dn: 0, prixMode: null, prixMoy: null, lineaire: null }; });
     sortie.q[k] = o;
   });
-  Object.keys(poseesQ).forEach(k => { if (!sortie.q[k] && visites) sortie.q[k] = { oui: 0, posees: poseesQ[k], visites, dn: 0, prix: stats({}), lineaire: null, parMois: {} }; });
+  Object.keys(poseesQ).forEach(k => { if (!sortie.q[k] && base(k)) sortie.q[k] = { oui: 0, posees: poseesQ[k], visites: base(k), dn: 0, prix: stats({}), lineaire: null, parMois: {} }; });
   Object.keys(tot).forEach(k => { sortie.totaux[k] = { visites: tot[k].oui, moyenne: tot[k].oui ? Math.round(tot[k].ps / tot[k].oui) : null }; });
   return sortie;
 }

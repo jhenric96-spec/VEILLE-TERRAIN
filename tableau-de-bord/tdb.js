@@ -299,7 +299,10 @@ function actualiser() {
     for (const [k, v] of Object.entries(I.q)) { const p = k.split('|'); if (p[0] === 'r' && p[2] === m && v.posees && (!best || v.posees > best.v.posees)) best = { r: p[1], v, k }; }
     if (!best) continue;
     const prev = P.q[best.k];
-    tuiles.push(tuile(`Présence ${nomMarque(m)} · ${nomRayon(best.r).toLowerCase()}`, pct(best.v.dn), prev ? `${fleche(ecartPts(best.v.dn, prev.dn))} ${compTxt}` : '', true));
+    // Référence récente (ex. FAYA, absente de Kobo) : préciser sur combien de visites elle a été mesurée
+    const base = best.v.visites < I.visites ? `sur ${nombre(best.v.visites)} visites` : '';
+    const comp = prev ? `${fleche(ecartPts(best.v.dn, prev.dn))} ${compTxt}` : '';
+    tuiles.push(tuile(`Présence ${nomMarque(m)} · ${nomRayon(best.r).toLowerCase()}`, pct(best.v.dn), [comp, base].filter(Boolean).join(' · '), true));
   }
   enfants.push(el('section', { class: 'tuiles', 'aria-label': 'Indicateurs clés' }, tuiles));
 
