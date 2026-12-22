@@ -15,17 +15,18 @@
    - 1er prix = prix le plus fréquent (> 17 F), le plus bas en cas d'égalité ; prix moyen sur les mêmes relevés ;
    - part de linéaire = somme par visite de round(facing / facing total du segment, 2) ÷ visites où le segment a des
      facings ; parts supérieures à 100 % écartées (saisies aberrantes). */
-const TDB_VERSION = 3;
+const TDB_VERSION = 4;
 const TDB_PRIX_MIN = 17;
 
 // Marques commerciales : nom du groupe Kobo sans le format ; regroupements validés à la main ici
 const TDB_MARQUES = {
-  'PRESSEA SELECTION 100%': 'PRESSEA', 'PRESSEA FRESH': 'PRESSEA', 'MINI PRESSEA': 'PRESSEA', 'PRESSEA MINI': 'PRESSEA',
+  'PRESSEA SELECTION 100%': 'PRESSEA 100%', 'PRESSEA FRESH': 'PRESSEA', 'MINI PRESSEA': 'PRESSEA', 'PRESSEA MINI': 'PRESSEA',
   'LA PETILLANTE KIRENE': 'KIRENE', 'LA PETILLANTE': 'KIRENE', 'KIRENE LA PREMIUM': 'KIRENE',
   'CASAMANCAISE GAZEUSE': 'CASAMANCAISE', 'SOLEA GAZEUSE': 'SOLEA', '3X ENERGY': '3X', 'AUCHAN PETILLANTE': 'AUCHAN',
   'TAMPICO CITRUS': 'TAMPICO', 'VALENCIA ABTAL': 'VALENCIA', 'VALENCIA TWIST': 'VALENCIA',
 };
-const TDB_SIAGRO = ['KIRENE', 'PRESSEA', 'CANDIA', "CANDY'UP", 'FAYA'];
+// Présséa 1L 100 % suivie à part de Présséa 1L (demande du 22/12/2026)
+const TDB_SIAGRO = ['KIRENE', 'PRESSEA', 'PRESSEA 100%', 'CANDIA', "CANDY'UP", 'FAYA'];
 
 function tdbMarque(groupe) {
   let m = String(groupe || '').toUpperCase().replace(/^PRESENCE\s+/, '')

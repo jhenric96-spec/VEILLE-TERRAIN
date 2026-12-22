@@ -47,7 +47,8 @@ const nomMoisLong = m => { const [a, n] = m.split('-'); return `${MOIS_LONGS[Num
 const ajoutMois = (m, k) => { const [a, n] = m.split('-').map(Number); const t = a * 12 + n - 1 + k; return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`; };
 const ecartMois = (a, b) => { const [x, y] = a.split('-').map(Number), [u, v] = b.split('-').map(Number); return (u * 12 + v) - (x * 12 + y); };
 const casse = s => String(s || '').toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (t, a, b) => a + b.toUpperCase());
-const nomMarque = m => ({ KIRENE: 'Kirène', PRESSEA: 'Présséa', 'CASAMANCAISE LE JUS': 'Casamançaise Le Jus', CASAMANCAISE: 'Casamançaise', "CANDY'UP": "Candy'Up", '3X': '3X' }[m] || casse(m));
+// En jus nectar, Présséa = la gamme 1L, distincte de Présséa 1L 100 %
+const nomMarque = (m, rayon) => (rayon === 'JUS NECTAR' && m === 'PRESSEA' ? 'Présséa 1L' : { KIRENE: 'Kirène', PRESSEA: 'Présséa', 'PRESSEA 100%': 'Présséa 1L 100%', 'CASAMANCAISE LE JUS': 'Casamançaise Le Jus', CASAMANCAISE: 'Casamançaise', "CANDY'UP": "Candy'Up", '3X': '3X' }[m] || casse(m));
 const nomRayon = r => casse(r).replace(/\bPet\b/, 'PET');
 
 /* ---------- Infobulle (valeur d'abord, libellé ensuite ; textContent seulement) ---------- */
@@ -302,7 +303,7 @@ function actualiser() {
     // Référence récente (ex. FAYA, absente de Kobo) : préciser sur combien de visites elle a été mesurée
     const base = best.v.visites < I.visites ? `sur ${nombre(best.v.visites)} visites` : '';
     const comp = prev ? `${fleche(ecartPts(best.v.dn, prev.dn))} ${compTxt}` : '';
-    tuiles.push(tuile(`Présence ${nomMarque(m)} · ${nomRayon(best.r).toLowerCase()}`, pct(best.v.dn), [comp, base].filter(Boolean).join(' · '), true));
+    tuiles.push(tuile(`Présence ${nomMarque(m, best.r)} · ${nomRayon(best.r).toLowerCase()}`, pct(best.v.dn), [comp, base].filter(Boolean).join(' · '), true));
   }
   enfants.push(el('section', { class: 'tuiles', 'aria-label': 'Indicateurs clés' }, tuiles));
 
@@ -311,10 +312,10 @@ function actualiser() {
   const marques = marquesDuRayon(I, E.rayon), Pm = Object.fromEntries(marquesDuRayon(P, E.rayon).map(x => [x.marque, x.dn]));
   if (!E.marque || !marques.some(x => x.marque === E.marque)) E.marque = (marques.find(x => NOS_MARQUES.has(x.marque)) || marques[0] || {}).marque || '';
   const c1 = carte(`Présence des marques · ${nomRayon(E.rayon)}`, `Part des visites où la marque est vue · ${periodeTxt} · cliquez une marque pour le détail par enseigne`, { id: 'presence' });
-  const items = marques.slice(0, 14).map(x => ({ libelle: nomMarque(x.marque), cle: x.marque, valeur: x.dn, accent: NOS_MARQUES.has(x.marque),
+  const items = marques.slice(0, 14).map(x => ({ libelle: nomMarque(x.marque, E.rayon), cle: x.marque, valeur: x.dn, accent: NOS_MARQUES.has(x.marque),
     detail: `${nombre(x.v.oui)} visites sur ${nombre(I.visites)}${Pm[x.marque] !== undefined ? ` · ${fleche(ecartPts(x.dn, Pm[x.marque]))} ${compTxt}` : ''}` }));
   avecBascule(c1, corps => barres(corps, items, { titre: c1.c.querySelector('h2').textContent, surClic: it => { E.marque = it.cle; actualiser(); } }),
-    () => tableSimple(['Marque', 'Présence', compTxt, 'Visites'], marques.map(x => [nomMarque(x.marque), pct(x.dn), fleche(ecartPts(x.dn, Pm[x.marque])), nombre(x.v.oui)])));
+    () => tableSimple(['Marque', 'Présence', compTxt, 'Visites'], marques.map(x => [nomMarque(x.marque, E.rayon), pct(x.dn), fleche(ecartPts(x.dn, Pm[x.marque])), nombre(x.v.oui)])));
   if (marques.length > 14) c1.corps.after(el('p', { class: 'note' }, `${marques.length - 14} autres marques dans la vue tableau.`));
   grille.append(c1.c);
 
@@ -323,9 +324,9 @@ function actualiser() {
   const mois12 = Array.from({ length: 12 }, (_, i) => ajoutMois(debut12, i)).filter(m => I12.mois.includes(m));
   const noms = seriesDuRayon(E.rayon), series = noms.map((m, i) => {
     const q = I12.q[`r|${E.rayon}|${m}`];
-    return { nom: nomMarque(m), couleur: COULEURS[i], valeurs: mois12.map(mm => (q && q.parMois[mm] ? q.parMois[mm].dn : null)) };
+    return { nom: nomMarque(m, E.rayon), couleur: COULEURS[i], valeurs: mois12.map(mm => (q && q.parMois[mm] ? q.parMois[mm].dn : null)) };
   });
-  const c2 = carte(`Évolution de la présence · ${nomRayon(E.rayon)}`, `Par mois, 12 derniers mois jusqu'à ${nomMoisLong(au)} · nos marques et les 3 premiers concurrents`, { id: 'evolution' });
+  const c2 = carte(`Évolution de la présence · ${nomRayon(E.rayon)}`, `Par mois, 12 derniers mois jusqu'à ${nomMoisLong(au)} · nos marques et les premiers concurrents`, { id: 'evolution' });
   avecBascule(c2, corps => courbes(corps, mois12, series, { titre: c2.c.querySelector('h2').textContent }),
     () => tableSimple(['Mois', ...series.map(s => s.nom)], mois12.map((m, i) => [nomMoisLong(m), ...series.map(s => pct(s.valeurs[i]))])));
   grille.append(c2.c);
@@ -338,7 +339,7 @@ function actualiser() {
       const x = tdbIndicateurs(E.cube, f, E.dico), q = x.q[`r|${E.rayon}|${E.marque}`];
       return { libelle: casse(e0), valeur: q ? q.dn : 0, visites: x.visites, magasins: x.magasins, accent: true };   // une seule série : une seule couleur
     }).filter(x => x.visites >= 3).sort((a, b) => b.valeur - a.valeur);
-    const c3 = carte(`${nomMarque(E.marque)} par enseigne`, `Présence en ${nomRayon(E.rayon).toLowerCase()} · ${periodeTxt} · enseignes avec au moins 3 visites`, { id: 'enseignes' });
+    const c3 = carte(`${nomMarque(E.marque, E.rayon)} par enseigne`, `Présence en ${nomRayon(E.rayon).toLowerCase()} · ${periodeTxt} · enseignes avec au moins 3 visites`, { id: 'enseignes' });
     avecBascule(c3, corps => (parEns.length ? barres(corps, parEns.map(x => Object.assign(x, { detail: `${nombre(x.visites)} visites · ${x.magasins} magasin(s)` })), { titre: c3.c.querySelector('h2').textContent })
       : corps.replaceChildren(el('p', { class: 'vide' }, 'Pas assez de visites.'))),
     () => tableSimple(['Enseigne', 'Présence', 'Visites', 'Magasins'], parEns.map(x => [x.libelle, pct(x.valeur), nombre(x.visites), x.magasins])));
@@ -359,7 +360,7 @@ function actualiser() {
   bNos.addEventListener('click', () => { E.nosSeules = !E.nosSeules; actualiser(); });
   c4.c.querySelector('.carte-tete').append(bNos);
   const colonnes = [['ref', 'Référence'], ['marque', 'Marque'], ['dn', 'DN'], ['evol', compTxt], ['prix1', '1er prix'], ['prixMed', 'Prix médian'], ['fourchette', 'Fourchette habituelle'], ['lin', 'Linéaire'], ['n', 'Relevés de prix']];
-  const fmt = { ref: v => v, marque: nomMarque, dn: pct, evol: fleche, prix1: prixF, prixMed: prixF, fourchette: (v, r) => (v === null ? '–' : v === r.f2 ? prixF(v) : `${Math.round(v).toLocaleString('fr-FR')} – ${prixF(r.f2)}`), lin: pct, n: nombre };
+  const fmt = { ref: v => v, marque: v => nomMarque(v, E.rayon), dn: pct, evol: fleche, prix1: prixF, prixMed: prixF, fourchette: (v, r) => (v === null ? '–' : v === r.f2 ? prixF(v) : `${Math.round(v).toLocaleString('fr-FR')} – ${prixF(r.f2)}`), lin: pct, n: nombre };
   c4.corps.append(el('div', { class: 'tableau-wrap' }, el('table', {},
     el('thead', {}, el('tr', {}, colonnes.map(([k, t], i) => el('th', { class: i < 2 ? 'g' : null, 'aria-sort': col === k ? (E.tri.sens < 0 ? 'descending' : 'ascending') : null,
       onclick: () => { E.tri = { col: k, sens: col === k ? -E.tri.sens : (i < 2 ? 1 : -1) }; actualiser(); } }, t)))),
