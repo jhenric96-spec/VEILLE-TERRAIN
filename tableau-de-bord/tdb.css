@@ -56,6 +56,7 @@ main { max-width: 1480px; margin: 0 auto; padding: 16px 20px 40px; }
 .carte h2 { font-size: 1rem; margin: 0; }
 .carte .sous { font-size: .8rem; color: var(--encre-2); margin: 2px 0 0; }
 .vues { display: inline-flex; gap: 4px; }
+.vues.formats { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
 .vues .basculer[aria-pressed="true"] { background: var(--kirene); border-color: var(--kirene); color: #fff; }
 .basculer { font: inherit; font-size: .8rem; border: 1px solid var(--axe); background: #fff; border-radius: 99px; padding: 3px 10px; cursor: pointer; color: var(--encre-2); }
 .vide { color: var(--encre-2); font-size: .9rem; padding: 18px 0; }

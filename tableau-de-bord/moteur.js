@@ -15,7 +15,7 @@
    - 1er prix = prix le plus fréquent (> 17 F), le plus bas en cas d'égalité ; prix moyen sur les mêmes relevés ;
    - part de linéaire = somme par visite de round(facing / facing total du segment, 2) ÷ visites où le segment a des
      facings ; parts supérieures à 100 % écartées (saisies aberrantes). */
-const TDB_VERSION = 6;
+const TDB_VERSION = 7;
 const TDB_PRIX_MIN = 17;
 
 // Marques commerciales : nom du groupe Kobo sans le format ; regroupements validés à la main ici
@@ -35,6 +35,22 @@ const TDB_REGROUPEMENTS = [
   { cle: 'KIRENE', regle: d => d.marque === 'KIRENE' && !/VERRE/.test(d.l) && (d.rayon === 'EAU PLATE' || (d.rayon === 'EAU GAZEUSE' && /PETILLANTE/.test(d.l))) },
   { cle: 'PRESSEA', regle: d => ['PRESSEA 1L', 'PRESSEA SELECTION 100% 1L', 'PRESSEA 25CL CANETTE', 'PRESSEA FRESH 25CL CANETTE', 'PRESSEA FRESH 33CL PET', 'MINI PRESSEA 200ML BRIQUETTE'].indexOf(d.groupe) >= 0 },
 ];
+
+/* Format d'une référence (carte « Présence par formats », demande du 22/12/2026) : contenance lue dans le libellé,
+   rangée dans une classe fixe (30 / 33 / 35 cl = 33 cl ; 0,5 / 0,6 L = 50 cl ; 1,25 / 1,5 L = 1,5 L ; 10 / 11 L = 10 L),
+   le verre à part. Classe fixe = même clé quelle que soit la source. Renvoie { cle, ml } ou null (contenance absente). */
+const TDB_CLASSES_FORMAT = [[90, 110, '10 cl'], [120, 130, '12,5 cl'], [170, 180, '17,5 cl'], [190, 210, '20 cl'], [225, 260, '25 cl'],
+  [290, 360, '33 cl'], [450, 620, '50 cl'], [700, 800, '75 cl'], [950, 1050, '1 L'], [1200, 1600, '1,5 L'], [4000, 5000, '4,5 L'],
+  [9000, 12000, '10 L'], [18000, 20000, '19 L']];
+function tdbFormat(libelle) {
+  const s = String(libelle || '').toUpperCase(), m = s.match(/(\d+(?:[,.]\d+)?)\s?(ML|CL|L)\b/);
+  if (!m) return null;
+  const ml = Math.round(Number(m[1].replace(',', '.')) * (m[2] === 'L' ? 1000 : m[2] === 'CL' ? 10 : 1));
+  const c = TDB_CLASSES_FORMAT.find(x => ml >= x[0] && ml <= x[1]);
+  const lib = c ? c[2] : ml >= 1000 ? String(ml / 1000).replace('.', ',') + ' L' : String(ml / 10).replace('.', ',') + ' cl';
+  const verre = /VERRE/.test(s);
+  return { cle: lib + (verre ? ' verre' : ''), ml: (c ? (c[0] + c[1]) / 2 : ml) + (verre ? 1 : 0) };
+}
 
 function tdbMarque(groupe) {
   let m = String(groupe || '').toUpperCase().replace(/^PRESENCE\s+/, '')
@@ -108,8 +124,16 @@ function tdbCube(entetes, lignes, dico, source) {
     (marques['m|' + x.d.marque] = marques['m|' + x.d.marque] || []).push(x);
     if (x.d.rayon) (marques['r|' + x.d.rayon + '|' + x.d.marque] = marques['r|' + x.d.rayon + '|' + x.d.marque] || []).push(x);
   });
+  // Présence d'une marque dans un format du rayon (f|RAYON|FORMAT|MARQUE) : au moins une référence de ce format à OUI
+  const formats = {};
+  qs.forEach(x => {
+    if (x.d.type !== 'produit' || !x.d.marque || !x.d.rayon) return;
+    const f = tdbFormat(x.d.l) || tdbFormat(x.d.groupe);
+    if (f) (formats['f|' + x.d.rayon + '|' + f.cle + '|' + x.d.marque] = formats['f|' + x.d.rayon + '|' + f.cle + '|' + x.d.marque] || []).push(x);
+  });
 
-  const regroupes = TDB_REGROUPEMENTS.map(r => ({ k: 'c|' + r.cle, qs: qs.filter(x => x.d.type === 'produit' && r.regle(x.d)) })).filter(r => r.qs.length);
+  const regroupes = TDB_REGROUPEMENTS.map(r => ({ k: 'c|' + r.cle, qs: qs.filter(x => x.d.type === 'produit' && r.regle(x.d)) })).filter(r => r.qs.length)
+    .concat(Object.keys(formats).map(k => ({ k, qs: formats[k] })));
   const c = tdbVideCube(source), idx = { mois: {}, mag: {}, merch: {}, q: {} };
   const index = (dim, cle, val) => { if (!(cle in idx[dim])) { idx[dim][cle] = c[dim].length; c[dim].push(val); } return idx[dim][cle]; };
   const visites = {}, faits = {}, posees = {};
@@ -297,4 +321,4 @@ function tdbIndicateurs(c, filtre, dico) {
   return sortie;
 }
 
-if (typeof module !== 'undefined') module.exports = { TDB_REGROUPEMENTS, tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };
+if (typeof module !== 'undefined') module.exports = { TDB_REGROUPEMENTS, tdbFormat, tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };

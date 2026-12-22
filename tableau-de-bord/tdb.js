@@ -6,7 +6,6 @@
 'use strict';
 
 const CONFIG_CLE = 'tdb-config';
-const COULEURS = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)'];
 // Courbe de la carte « Présence des marques » : couleur fixe par marque (validée le 22/12/2026 pour l'eau plate),
 // puis, dans les autres rayons, la même suite de couleurs dans l'ordre (nos marques d'abord, puis les concurrents)
 const PALETTE_MARQUES = ['#044ADB', '#00b894', '#8e44ad', '#f2a600', '#e84393'];
@@ -183,17 +182,6 @@ function marquesDuRayon(I, rayon) {
   }
   return res.sort((a, b) => b.dn - a.dn || a.marque.localeCompare(b.marque));
 }
-// Couleurs des courbes : nos marques d'abord, puis les concurrents classés sur toutes les données chargées du rayon
-// (classement stable : un filtre ne repeint pas les courbes)
-function seriesDuRayon(rayon) {
-  if (!E.vues.rangs || E.vues.rangs.cube !== E.cube) E.vues.rangs = { cube: E.cube, parRayon: {} };
-  if (!E.vues.rangs.parRayon[rayon]) {
-    const tout = marquesDuRayon(tdbIndicateurs(E.cube, {}, E.dico), rayon).map(x => x.marque);
-    E.vues.rangs.parRayon[rayon] = tout.filter(m => NOS_MARQUES.has(m)).concat(tout.filter(m => !NOS_MARQUES.has(m))).slice(0, 4);
-  }
-  return E.vues.rangs.parRayon[rayon];
-}
-
 /* ---------- Graphiques ---------- */
 // Barres horizontales classées : nos marques en bleu Kirène, les autres en gris ; valeur au bout de la barre
 function barres(conteneur, items, { titre, max = 100, format = pct, surClic } = {}) {
@@ -366,16 +354,34 @@ function actualiser() {
   ], 'Graphique');
   grille.append(c1.c);
 
-  // 2. Évolution sur 12 mois (mêmes filtres, hors période)
+  // 2. Présence par formats : un bouton par format du rayon, les marques de ce format classées
   const fin12 = au, debut12 = ajoutMois(au, -11), I12 = tdbIndicateurs(E.cube, filtre(debut12, fin12), E.dico);
   const mois12 = Array.from({ length: 12 }, (_, i) => ajoutMois(debut12, i)).filter(m => I12.mois.includes(m));
-  const noms = seriesDuRayon(E.rayon), coul12 = couleursPour(noms), series = noms.map((m, i) => {
-    const q = I12.q[`r|${E.rayon}|${m}`];
-    return { nom: nomMarque(m, E.rayon), couleur: coul12[i], valeurs: mois12.map(mm => (q && q.parMois[mm] ? q.parMois[mm].dn : null)) };
-  });
-  const c2 = carte(`Évolution de la présence · ${nomRayon(E.rayon)}`, `Par mois, 12 derniers mois jusqu'à ${nomMoisLong(au)} · nos marques et les premiers concurrents`, { id: 'evolution' });
-  avecBascule(c2, corps => courbes(corps, mois12, series, { titre: c2.c.querySelector('h2').textContent }),
-    () => tableSimple(['Mois', ...series.map(s => s.nom)], mois12.map((m, i) => [nomMoisLong(m), ...series.map(s => pct(s.valeurs[i]))])));
+  const parFormat = {};
+  for (const [k, v] of Object.entries(I.q)) {
+    const p = k.split('|');
+    if (p[0] === 'f' && p[1] === E.rayon && v.posees > 0) (parFormat[p[2]] = parFormat[p[2]] || []).push({ marque: p[3], dn: v.dn, v });
+  }
+  const formats = Object.keys(parFormat).sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
+  const Pf = k => (P.q[k] && P.q[k].posees ? P.q[k].dn : undefined);
+  const c2 = carte(`Présence par formats · ${nomRayon(E.rayon)}`, `Part des visites où la marque est vue dans ce format · ${periodeTxt}`, { id: 'formats' });
+  if (formats.length) {
+    E.formats = E.formats || {};
+    // Par défaut : le format le plus vu du rayon
+    if (!formats.includes(E.formats[E.rayon])) E.formats[E.rayon] = formats.slice().sort((a, b) => parFormat[b].reduce((s, x) => s + x.v.oui, 0) - parFormat[a].reduce((s, x) => s + x.v.oui, 0))[0];
+    const fCh = E.formats[E.rayon];
+    const refsDe = f => E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && (tdbFormat(d.l) || tdbFormat(d.groupe) || {}).cle === f).map(d => d.l);
+    c2.corps.before(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Format' }, formats.map(f =>
+      el('button', { class: 'basculer', 'aria-pressed': String(f === fCh), title: refsDe(f).join(' · '), onclick: () => { E.formats[E.rayon] = f; actualiser(); } }, f))));
+    const lignesF = parFormat[fCh].sort((a, b) => b.dn - a.dn || a.marque.localeCompare(b.marque));
+    const itemsF = lignesF.slice(0, 14).map(x => {
+      const pr = Pf(`f|${E.rayon}|${fCh}|${x.marque}`);
+      return { libelle: nomMarque(x.marque, E.rayon), valeur: x.dn, accent: NOS_MARQUES.has(x.marque),
+        detail: `${nombre(x.v.oui)} visites sur ${nombre(x.v.visites)}${pr !== undefined ? ` · ${fleche(ecartPts(x.dn, pr))} ${compTxt}` : ''}` };
+    });
+    E.aDessiner.push(() => { barres(c2.corps, itemsF, { titre: `${c2.c.querySelector('h2').textContent} · ${fCh}` });
+      const r = refsDe(fCh); c2.corps.append(el('p', { class: 'note' }, r.length <= 12 ? `${fCh} : ${r.join(', ')}.` : `${fCh} : ${r.length} références (survolez le bouton pour la liste).`)); });
+  } else c2.corps.append(el('p', { class: 'vide' }, 'Aucun format relevé dans ce rayon.'));
   grille.append(c2.c);
 
   // 3. Présence de la marque choisie par enseigne
