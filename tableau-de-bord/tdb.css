@@ -102,3 +102,5 @@ tr.choisi { background: var(--kirene-clair); }
   main { padding: 10px; } .entete { padding: 8px 10px; } .grille { grid-template-columns: 1fr; }
   .tuiles { grid-auto-flow: row; grid-template-columns: 1fr 1fr; } .filtre { min-width: 46%; } .filtre select { max-width: none; width: 100%; } .tuile .val { font-size: 1.5rem; }
 }
+.hausse { color: #1a7f37; }
+.baisse { color: #c62828; }

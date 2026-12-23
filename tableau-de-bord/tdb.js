@@ -68,10 +68,18 @@ const casse = s => String(s || '').toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, 
 const nomMarque = (m, rayon) => (rayon === 'JUS NECTAR' && m === 'PRESSEA' ? 'Présséa 1L' : { KIRENE: 'Kirène', PRESSEA: 'Présséa', 'PRESSEA 100%': 'Présséa 1L 100%', SEO: 'Séo', 'CASAMANCAISE LE JUS': 'Casamançaise Le Jus', CASAMANCAISE: 'Casamançaise', "CANDY'UP": "Candy'Up", '3X': '3X' }[m] || casse(m));
 const nomRayon = r => casse(r).replace(/\bPet\b/, 'PET');
 
+// Flèches d'évolution : ▲ en vert (hausse), ▼ en rouge (baisse), demande du 23/12/2026 ; seule l'icône est colorée
+function colorerFleches(racine) {
+  const w = document.createTreeWalker(racine, NodeFilter.SHOW_TEXT), noeuds = [];
+  while (w.nextNode()) if (/[▲▼]/.test(w.currentNode.nodeValue) && !(w.currentNode.parentNode.namespaceURI === NS)) noeuds.push(w.currentNode);
+  noeuds.forEach(n => n.replaceWith(...n.nodeValue.split(/([▲▼])/).filter(Boolean).map(t => (t === '▲' ? el('span', { class: 'hausse', 'aria-label': 'hausse' }, t) : t === '▼' ? el('span', { class: 'baisse', 'aria-label': 'baisse' }, t) : document.createTextNode(t)))));
+}
+
 /* ---------- Infobulle (valeur d'abord, libellé ensuite ; textContent seulement) ---------- */
 const bulle = document.getElementById('infobulle');
 function montrerBulle(ev, titre, lignes) {
   bulle.replaceChildren(el('div', { class: 't' }, titre), ...lignes.map(([c, v, l]) => el('div', { class: 'l' }, c ? el('i', { style: `background:${c}` }) : null, el('b', {}, v), el('span', { class: 'discret' }, l || ''))));
+  colorerFleches(bulle);
   bulle.hidden = false;
   const r = bulle.getBoundingClientRect(), x = ev.clientX + 14, y = ev.clientY + 14;
   bulle.style.left = `${Math.min(x, window.innerWidth - r.width - 8)}px`;
@@ -443,6 +451,7 @@ function actualiser() {
   enfants.push(el('p', { class: 'note' }, `Sources : ${sources}.`));
   main.replaceChildren(...enfants);
   E.aDessiner.forEach(f => f());
+  colorerFleches(main);
 }
 
 /* ---------- Démarrage ---------- */
