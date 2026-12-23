@@ -338,8 +338,7 @@ function actualiser() {
   const grille = el('div', { class: 'grille' });
   // 1. Présence des marques dans le rayon
   const marques = marquesDuRayon(I, E.rayon), Pm = Object.fromEntries(marquesDuRayon(P, E.rayon).map(x => [x.marque, x.dn]));
-  if (!E.marque || !marques.some(x => x.marque === E.marque)) E.marque = (marques.find(x => NOS_MARQUES.has(x.marque)) || marques[0] || {}).marque || '';
-  const c1 = carte(`Présence des marques · ${nomRayon(E.rayon)}`, `Part des visites où la marque est vue · ${periodeTxt} · cliquez une marque pour le détail par enseigne`, { id: 'presence' });
+  const c1 = carte(`Présence des marques · ${nomRayon(E.rayon)}`, `Part des visites où la marque est vue · ${periodeTxt}`, { id: 'presence' });
   const items = marques.slice(0, 14).map(x => ({ libelle: nomMarque(x.marque, E.rayon), cle: x.marque, valeur: x.dn, accent: NOS_MARQUES.has(x.marque),
     detail: `${nombre(x.v.oui)} visites sur ${nombre(I.visites)}${Pm[x.marque] !== undefined ? ` · ${fleche(ecartPts(x.dn, Pm[x.marque]))} ${compTxt}` : ''}` }));
   // Courbe : présence mois par mois sur les 12 derniers mois jusqu'à la fin de la période
@@ -355,7 +354,7 @@ function actualiser() {
   const titre1 = c1.c.querySelector('h2').textContent;
   avecVues(c1, [
     { nom: 'Tableau', dessiner: corps => corps.replaceChildren(tableSimple(['Marque', 'Présence', compTxt, 'Visites'], marques.map(x => [nomMarque(x.marque, E.rayon), pct(x.dn), fleche(ecartPts(x.dn, Pm[x.marque])), nombre(x.v.oui)]))) },
-    { nom: 'Graphique', dessiner: corps => { barres(corps, items, { titre: titre1, surClic: it => { E.marque = it.cle; actualiser(); } });
+    { nom: 'Graphique', dessiner: corps => { barres(corps, items, { titre: titre1 });
       if (marques.length > 14) corps.append(el('p', { class: 'note' }, `${marques.length - 14} autres marques dans la vue tableau.`)); } },
     { nom: 'Courbe', dessiner: corps => { courbes(corps, moisCo, seriesC, { titre: `${titre1} · par mois` });
       corps.append(el('p', { class: 'note' }, `Par mois · 12 derniers mois jusqu'à ${nomMoisLong(au)}.`)); } },
@@ -399,20 +398,36 @@ function actualiser() {
   } else c2.corps.append(el('p', { class: 'vide' }, 'Aucun format relevé dans ce rayon.'));
   grille.append(c2.c);
 
-  // 3. Présence de la marque choisie par enseigne
-  if (E.marque) {
-    const ens = [...new Set(E.cube.mag.filter(m => !E.canal || m[2] === E.canal).map(m => m[1]).filter(Boolean))];
-    const parEns = ens.map(e0 => {
-      const f = filtre(du, au, 'enseigne'); f.enseignes = [e0];
-      const x = tdbIndicateurs(E.cube, f, E.dico), q = x.q[`r|${E.rayon}|${E.marque}`];
-      return { libelle: casse(e0), valeur: q ? q.dn : 0, visites: x.visites, magasins: x.magasins, accent: true };   // une seule série : une seule couleur
-    }).filter(x => x.visites >= 3).sort((a, b) => b.valeur - a.valeur);
-    const c3 = carte(`${nomMarque(E.marque, E.rayon)} par enseigne`, `Présence en ${nomRayon(E.rayon).toLowerCase()} · ${periodeTxt} · enseignes avec au moins 3 visites`, { id: 'enseignes' });
-    avecBascule(c3, corps => (parEns.length ? barres(corps, parEns.map(x => Object.assign(x, { detail: `${nombre(x.visites)} visites · ${x.magasins} magasin(s)` })), { titre: c3.c.querySelector('h2').textContent })
-      : corps.replaceChildren(el('p', { class: 'vide' }, 'Pas assez de visites.'))),
-    () => tableSimple(['Enseigne', 'Présence', 'Visites', 'Magasins'], parEns.map(x => [x.libelle, pct(x.valeur), nombre(x.visites), x.magasins])));
-    grille.append(c3.c);
-  }
+  // 3. 1er prix par format (et nos références) : graphique, et tableau vs période précédente (demande du 23/12/2026)
+  const fmtDe = d => (tdbFormat(d.l, E.rayon) || tdbFormat(d.groupe, E.rayon) || {}).cle;
+  const avecPrix = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && I.q['p|' + d.l] && I.q['p|' + d.l].prix.n);
+  const formatsP = [...new Set(avecPrix.map(fmtDe).filter(Boolean))].sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
+  const nosP = [...new Set(avecPrix.filter(d => NOS_MARQUES.has(d.marque)).map(d => 'm|' + d.marque))];
+  const c3 = carte(`1er prix par format · ${nomRayon(E.rayon)}`, `Prix le plus relevé · ${periodeTxt} · période préc. : ${compTxt.replace(/^vs /, '')}`, { id: 'prix' });
+  if (formatsP.length || nosP.length) {
+    E.formatsPrix = E.formatsPrix || {};
+    if (![...formatsP, ...nosP].includes(E.formatsPrix[E.rayon])) E.formatsPrix[E.rayon] = formatsP.includes((E.formats || {})[E.rayon]) ? E.formats[E.rayon] : (formatsP[0] || nosP[0]);
+    const pCh = E.formatsPrix[E.rayon], mqP = pCh.startsWith('m|') ? pCh.slice(2) : '';
+    const nomBouton = x => (x.startsWith('m|') ? nomMarque(x.slice(2), E.rayon) : x);
+    c3.corps.before(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Format' }, [...formatsP, ...nosP].map(f =>
+      el('button', { class: 'basculer' + (f.startsWith('m|') ? ' nos' : ''), 'aria-pressed': String(f === pCh), onclick: () => { E.formatsPrix[E.rayon] = f; actualiser(); } }, nomBouton(f)))));
+    // Format : du plus cher au moins cher ; nos références : de la plus petite à la plus grande contenance
+    const taille = d => (tdbFormat(d.l) || tdbFormat(d.groupe) || { ml: 1e9 }).ml;
+    const lignesP = avecPrix.filter(d => (mqP ? d.marque === mqP : fmtDe(d) === pCh)).map(d => {
+      const q = I.q['p|' + d.l], pq = P.q['p|' + d.l], avant = pq && pq.prix.n ? pq.prix.mode : null;
+      return { d, prix: q.prix.mode, avant, n: q.prix.n };
+    }).sort((x, y) => (mqP ? taille(x.d) - taille(y.d) : y.prix - x.prix) || x.d.l.localeCompare(y.d.l));
+    const ecartF = (a, b) => (b === null ? '–' : a === b ? '=' : `${a > b ? '+' : '−'}${Math.abs(a - b).toLocaleString('fr-FR')} F`);
+    const maxP = Math.max(...lignesP.map(x => x.prix)) * 1.08;
+    const titre3 = c3.c.querySelector('h2').textContent + ' · ' + nomBouton(pCh);
+    avecVues(c3, [
+      { nom: 'Graphique', dessiner: corps => barres(corps, lignesP.slice(0, 20).map(x => ({ libelle: x.d.l, valeur: x.prix, accent: NOS_MARQUES.has(x.d.marque),
+        detail: `${nombre(x.n)} relevés${x.avant !== null ? ` · ${compTxt} : ${prixF(x.avant)} (${ecartF(x.prix, x.avant)})` : ''}` })), { titre: titre3, max: maxP, format: prixF }) },
+      { nom: 'Tableau', dessiner: corps => corps.replaceChildren(tableSimple(['Référence', '1er prix', 'Période préc.', 'Écart', 'Relevés de prix'],
+        lignesP.map(x => [x.d.l, prixF(x.prix), prixF(x.avant), ecartF(x.prix, x.avant), nombre(x.n)]))) },
+    ], 'Graphique');
+  } else c3.corps.append(el('p', { class: 'vide' }, 'Aucun prix relevé dans ce rayon.'));
+  grille.append(c3.c);
   enfants.push(grille);
 
   // 4. Références du rayon : DN, prix, linéaire
