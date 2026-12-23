@@ -376,11 +376,25 @@ function actualiser() {
   if (formats.length) {
     E.formats = E.formats || {};
     // Par défaut : le format le plus vu du rayon
-    if (!formats.includes(E.formats[E.rayon])) E.formats[E.rayon] = formats.slice().sort((a, b) => parFormat[b].reduce((s, x) => s + x.v.oui, 0) - parFormat[a].reduce((s, x) => s + x.v.oui, 0))[0];
+    // Boutons « nos marques » du rayon (ex. Kirène en eau plate) : nos références, du plus petit au plus grand format
+    const nosM = marques.filter(x => NOS_MARQUES.has(x.marque)).map(x => 'm|' + x.marque);
+    if (!formats.includes(E.formats[E.rayon]) && !nosM.includes(E.formats[E.rayon])) E.formats[E.rayon] = formats.slice().sort((a, b) => parFormat[b].reduce((s, x) => s + x.v.oui, 0) - parFormat[a].reduce((s, x) => s + x.v.oui, 0))[0];
     const fCh = E.formats[E.rayon];
     const refsDe = f => E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && (tdbFormat(d.l, E.rayon) || tdbFormat(d.groupe, E.rayon) || {}).cle === f).map(d => d.l);
     c2.corps.before(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Format' }, formats.map(f =>
-      el('button', { class: 'basculer', 'aria-pressed': String(f === fCh), title: refsDe(f).join(' · '), onclick: () => { E.formats[E.rayon] = f; actualiser(); } }, f))));
+      el('button', { class: 'basculer', 'aria-pressed': String(f === fCh), title: refsDe(f).join(' · '), onclick: () => { E.formats[E.rayon] = f; actualiser(); } }, f)),
+      nosM.map(m => el('button', { class: 'basculer nos', 'aria-pressed': String(m === fCh), title: `Toutes nos références ${nomMarque(m.slice(2), E.rayon)} du rayon`, onclick: () => { E.formats[E.rayon] = m; actualiser(); } }, nomMarque(m.slice(2), E.rayon)))));
+    if (fCh.startsWith('m|')) {
+      const mq = fCh.slice(2), taille = d => (tdbFormat(d.l) || tdbFormat(d.groupe) || { ml: 1e9 }).ml;   // contenance réelle (verre 75 cl avant le 1,5 L)
+      const nosRefs = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && d.marque === mq && I.q['p|' + d.l] && I.q['p|' + d.l].posees)
+        .sort((a, b) => taille(a) - taille(b) || a.l.localeCompare(b.l));
+      const itemsN = nosRefs.slice(0, 20).map(d => {
+        const q = I.q['p|' + d.l], pr = Pf('p|' + d.l);
+        return { libelle: d.l, valeur: q.dn, accent: true, detail: `${nombre(q.oui)} visites sur ${nombre(q.visites)}${pr !== undefined ? ` · ${fleche(ecartPts(q.dn, pr))} ${compTxt}` : ''}` };
+      });
+      E.aDessiner.push(() => { barres(c2.corps, itemsN, { titre: `${c2.c.querySelector('h2').textContent} · ${nomMarque(mq, E.rayon)}` });
+        c2.corps.append(el('p', { class: 'note' }, `Nos références ${nomMarque(mq, E.rayon)} du rayon, de la plus petite à la plus grande contenance.`)); });
+    } else {
     const lignesF = parFormat[fCh].sort((a, b) => b.dn - a.dn || a.marque.localeCompare(b.marque));
     const itemsF = lignesF.slice(0, 14).map(x => {
       const pr = Pf(`f|${E.rayon}|${fCh}|${x.marque}`);
@@ -389,6 +403,7 @@ function actualiser() {
     });
     E.aDessiner.push(() => { barres(c2.corps, itemsF, { titre: `${c2.c.querySelector('h2').textContent} · ${fCh}` });
       const r = refsDe(fCh); c2.corps.append(el('p', { class: 'note' }, r.length <= 12 ? `${fCh} : ${r.join(', ')}.` : `${fCh} : ${r.length} références (survolez le bouton pour la liste).`)); });
+    }
   } else c2.corps.append(el('p', { class: 'vide' }, 'Aucun format relevé dans ce rayon.'));
   grille.append(c2.c);
 
