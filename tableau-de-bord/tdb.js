@@ -76,6 +76,13 @@ const casse = s => String(s || '').toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, 
 const nomMarque = (m, rayon) => (rayon === 'JUS NECTAR' && m === 'PRESSEA' ? 'Présséa 1L' : { KIRENE: 'Kirène', PRESSEA: 'Présséa', 'PRESSEA 100%': 'Présséa 1L 100%', SEO: 'Séo', 'CASAMANCAISE LE JUS': 'Casamançaise Le Jus', CASAMANCAISE: 'Casamançaise', "CANDY'UP": "Candy'Up", '3X': '3X' }[m] || casse(m));
 // Libellés affichés des rayons (demande du 24/12/2026) ; les clés des données ne changent pas
 const NOMS_RAYONS = { 'JUS NECTAR': 'Jus 1L', 'BOISSON AUX FRUITS PET + SACHET': 'Boisson Aux Fruits PET' };
+// Boutons de comparaison par rayon (cartes Présence par formats et Prix par format, demande du 24/12/2026)
+const COMPARAISONS = { 'JUS NECTAR': [{ cle: 'v|PRESSEA|CASAMANCAISE LE JUS', lib: 'Présséa 1L vs Casa. Jus 1L' }] };
+const comparaisonsDe = rayon => (COMPARAISONS[rayon] || []).map(x => x.cle);
+const nomChoix = (x, rayon) => (x.startsWith('v|') ? (COMPARAISONS[rayon] || []).find(c => c.cle === x).lib : x.startsWith('m|') ? nomMarque(x.slice(2), rayon) : x);
+// Une référence correspond-elle au bouton choisi (format, une de nos marques « m|… » ou comparaison « v|… ») ?
+const dansChoix = (d, x, rayon) => (x.startsWith('m|') ? d.marque === x.slice(2) : x.startsWith('v|') ? x.split('|').slice(1).includes(d.marque)
+  : (tdbFormat(d.l, rayon) || tdbFormat(d.groupe, rayon) || {}).cle === x);
 const nomRayon = r => NOMS_RAYONS[r] || casse(r).replace(/\bPet\b/, 'PET');
 
 // Flèches d'évolution : ▲ en vert (hausse), ▼ en rouge (baisse), demande du 23/12/2026 ; seule l'icône est colorée
@@ -387,23 +394,22 @@ function actualiser() {
     // Par défaut : le format le plus vu du rayon
     // Boutons « nos marques » du rayon (ex. Kirène en eau plate) : toutes nos références du rayon
     const nosM = marques.filter(x => NOS_MARQUES.has(x.marque)).map(x => 'm|' + x.marque);
-    if (!formats.includes(E.formats[E.rayon]) && !nosM.includes(E.formats[E.rayon])) E.formats[E.rayon] = formats.slice().sort((a, b) => parFormat[b].reduce((s, x) => s + x.v.oui, 0) - parFormat[a].reduce((s, x) => s + x.v.oui, 0))[0];
+    const vsM = comparaisonsDe(E.rayon);
+    if (![...formats, ...nosM, ...vsM].includes(E.formats[E.rayon])) E.formats[E.rayon] = formats.slice().sort((a, b) => parFormat[b].reduce((s, x) => s + x.v.oui, 0) - parFormat[a].reduce((s, x) => s + x.v.oui, 0))[0];
     const fCh = E.formats[E.rayon];
     const refsDe = f => E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && (tdbFormat(d.l, E.rayon) || tdbFormat(d.groupe, E.rayon) || {}).cle === f).map(d => d.l);
     c2.corps.before(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Format' }, formats.map(f =>
       el('button', { class: 'basculer', 'aria-pressed': String(f === fCh), title: refsDe(f).join(' · '), onclick: () => { E.formats[E.rayon] = f; actualiser(); } }, f)),
-      nosM.map(m => el('button', { class: 'basculer nos', 'aria-pressed': String(m === fCh), title: `Toutes nos références ${nomMarque(m.slice(2), E.rayon)} du rayon`, onclick: () => { E.formats[E.rayon] = m; actualiser(); } }, nomMarque(m.slice(2), E.rayon)))));
+      [...nosM, ...vsM].map(m => el('button', { class: 'basculer nos', 'aria-pressed': String(m === fCh), onclick: () => { E.formats[E.rayon] = m; actualiser(); } }, nomChoix(m, E.rayon)))));
     // Barres = références (marque + format), de la plus présente à la moins présente (demande du 23/12/2026) :
     // bouton format = toutes les références de ce format ; bouton Kirène = nos références du rayon
-    const mq = fCh.startsWith('m|') ? fCh.slice(2) : '';
-    const refsC = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && I.q['p|' + d.l] && I.q['p|' + d.l].posees
-      && (mq ? d.marque === mq : (tdbFormat(d.l, E.rayon) || tdbFormat(d.groupe, E.rayon) || {}).cle === fCh))
+    const refsC = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && I.q['p|' + d.l] && I.q['p|' + d.l].posees && dansChoix(d, fCh, E.rayon))
       .map(d => ({ d, q: I.q['p|' + d.l] })).sort((x, y) => y.q.dn - x.q.dn || x.d.l.localeCompare(y.d.l));
     const itemsC = refsC.slice(0, 20).map(({ d, q }) => {
       const pr = Pf('p|' + d.l);
       return { libelle: d.l, valeur: q.dn, accent: NOS_MARQUES.has(d.marque), detail: `${nombre(q.oui)} visites sur ${nombre(q.visites)}${pr !== undefined ? ` · ${fleche(ecartPts(q.dn, pr))} ${compTxt}` : ''}` };
     });
-    E.aDessiner.push(() => { barres(c2.corps, itemsC, { titre: `${c2.c.querySelector('h2').textContent} · ${mq ? nomMarque(mq, E.rayon) : fCh}` });
+    E.aDessiner.push(() => { barres(c2.corps, itemsC, { titre: `${c2.c.querySelector('h2').textContent} · ${nomChoix(fCh, E.rayon)}` });
       if (refsC.length > 20) c2.corps.append(el('p', { class: 'note' }, `${refsC.length - 20} autres références dans le tableau Références.`)); });
   } else c2.corps.append(el('p', { class: 'vide' }, 'Aucun format relevé dans ce rayon.'));
   grille.append(c2.c);
@@ -416,13 +422,14 @@ function actualiser() {
   const c3 = carte(`Prix par format · ${nomRayon(E.rayon)}`, `Prix le plus relevé · ${periodeTxt} · période préc. : ${compTxt.replace(/^vs /, '')}`, { id: 'prix' });
   if (formatsP.length || nosP.length) {
     E.formatsPrix = E.formatsPrix || {};
-    if (![...formatsP, ...nosP].includes(E.formatsPrix[E.rayon])) E.formatsPrix[E.rayon] = formatsP.includes((E.formats || {})[E.rayon]) ? E.formats[E.rayon] : (formatsP[0] || nosP[0]);
-    const pCh = E.formatsPrix[E.rayon], mqP = pCh.startsWith('m|') ? pCh.slice(2) : '';
-    const nomBouton = x => (x.startsWith('m|') ? nomMarque(x.slice(2), E.rayon) : x);
-    c3.corps.before(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Format' }, [...formatsP, ...nosP].map(f =>
-      el('button', { class: 'basculer' + (f.startsWith('m|') ? ' nos' : ''), 'aria-pressed': String(f === pCh), onclick: () => { E.formatsPrix[E.rayon] = f; actualiser(); } }, nomBouton(f)))));
+    const vsP = comparaisonsDe(E.rayon).filter(v => avecPrix.some(d => dansChoix(d, v, E.rayon)));
+    if (![...formatsP, ...nosP, ...vsP].includes(E.formatsPrix[E.rayon])) E.formatsPrix[E.rayon] = formatsP.includes((E.formats || {})[E.rayon]) ? E.formats[E.rayon] : (formatsP[0] || nosP[0]);
+    const pCh = E.formatsPrix[E.rayon];
+    const nomBouton = x => nomChoix(x, E.rayon);
+    c3.corps.before(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Format' }, [...formatsP, ...nosP, ...vsP].map(f =>
+      el('button', { class: 'basculer' + (/^[mv]\|/.test(f) ? ' nos' : ''), 'aria-pressed': String(f === pCh), onclick: () => { E.formatsPrix[E.rayon] = f; actualiser(); } }, nomBouton(f)))));
     // Toujours du prix le moins élevé au plus élevé (demande du 24/12/2026)
-    const lignesP = avecPrix.filter(d => (mqP ? d.marque === mqP : fmtDe(d) === pCh)).map(d => {
+    const lignesP = avecPrix.filter(d => dansChoix(d, pCh, E.rayon)).map(d => {
       const q = I.q['p|' + d.l], pq = P.q['p|' + d.l], avant = pq && pq.prix.n ? pq.prix.mode : null;
       return { d, prix: q.prix.mode, avant, n: q.prix.n };
     }).sort((x, y) => (x.prix - y.prix) || x.d.l.localeCompare(y.d.l));
