@@ -39,7 +39,7 @@ const PERIODES = [['1m', 'Dernier mois'], ['3m', '3 derniers mois'], ['6m', '6 d
 const E = {
   config: null, cubes: {}, annees: new Set(), disponibles: [], dico: [], cube: null, chargement: false,
   periode: '3m', du: '', au: '', canal: '', enseigne: '', magasin: '', rayon: '', marque: '', references: [],
-  tri: { col: 'dn', sens: -1 }, nosSeules: false, vues: {},
+  tri: { col: 'dn', sens: -1 }, vues: {},
 };
 
 /* ---------- Outils ---------- */
@@ -438,17 +438,24 @@ function actualiser() {
   enfants.push(grille);
 
   // 4. Références du rayon : DN, prix, linéaire
-  const refs = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon).map(d => {
+  const refsTous = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon).map(d => {
     const q = I.q['p|' + d.l], p = P.q['p|' + d.l];
     if (!q || !q.posees) return null;
     return { d, ref: d.l, marque: d.marque, dn: q.dn, evol: p && p.posees ? ecartPts(q.dn, p.dn) : null, prix1: q.prix.mode, prixMed: q.prix.med, fourchette: q.prix.p10, f2: q.prix.p90, n: q.prix.n, lin: q.lineaire, q };
-  }).filter(Boolean).filter(r => !E.nosSeules || NOS_MARQUES.has(r.marque));
+  }).filter(Boolean);
+  // Filtre du tableau (demande du 24/12/2026) : Tous, un format, ou une de nos marques (ex. Kirène)
+  const formatsR = [...new Set(refsTous.map(r => fmtDe(r.d)).filter(Boolean))].sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
+  const nosR = [...new Set(refsTous.filter(r => NOS_MARQUES.has(r.marque)).map(r => 'm|' + r.marque))];
+  E.filtreRefs = E.filtreRefs || {};
+  if (!['', ...formatsR, ...nosR].includes(E.filtreRefs[E.rayon])) E.filtreRefs[E.rayon] = '';
+  const fR = E.filtreRefs[E.rayon];
+  const refs = refsTous.filter(r => !fR || (fR.startsWith('m|') ? r.marque === fR.slice(2) : fmtDe(r.d) === fR));
   const col = E.tri.col;
   refs.sort((a, b) => ((a[col] ?? -1) < (b[col] ?? -1) ? -1 : (a[col] ?? -1) > (b[col] ?? -1) ? 1 : 0) * E.tri.sens || a.ref.localeCompare(b.ref));
   const c4 = carte(`Références · ${nomRayon(E.rayon)}`, `${periodeTxt} · DN = part des visites où la référence est présente · 1er prix = prix le plus relevé · linéaire = part des facings du segment`, { large: true, id: 'references' });
-  const bNos = el('button', { class: 'basculer', 'aria-pressed': String(E.nosSeules) }, E.nosSeules ? 'Toutes les marques' : 'Nos marques seulement');
-  bNos.addEventListener('click', () => { E.nosSeules = !E.nosSeules; actualiser(); });
-  c4.c.querySelector('.carte-tete').append(bNos);
+  c4.corps.append(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Filtrer les références' }, ['', ...formatsR, ...nosR].map(f =>
+    el('button', { class: 'basculer' + (f.startsWith('m|') ? ' nos' : ''), 'aria-pressed': String(f === fR), onclick: () => { E.filtreRefs[E.rayon] = f; actualiser(); } },
+      f === '' ? 'Tous' : f.startsWith('m|') ? nomMarque(f.slice(2), E.rayon) : f))));
   const colonnes = [['ref', 'Référence'], ['marque', 'Marque'], ['dn', 'DN'], ['evol', compTxt], ['prix1', '1er prix'], ['fourchette', 'Fourchette habituelle'], ['lin', 'Linéaire'], ['n', 'Relevés de prix']];
   const fmt = { ref: v => v, marque: v => nomMarque(v, E.rayon), dn: pct, evol: fleche, prix1: prixF, prixMed: prixF, fourchette: (v, r) => (v === null ? '–' : v === r.f2 ? prixF(v) : `${Math.round(v).toLocaleString('fr-FR')} – ${prixF(r.f2)}`), lin: pct, n: nombre };
   c4.corps.append(el('div', { class: 'tableau-wrap' }, el('table', {},
@@ -459,12 +466,12 @@ function actualiser() {
       onclick: () => { basculerReference(r.ref); actualiser(); document.getElementById('detail')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); },
       onkeydown: ev => { if (ev.key === 'Enter') ev.currentTarget.click(); } },
       colonnes.map(([k], i) => el('td', { class: i < 2 ? 'g' : null }, i === 0 && ch ? el('i', { class: 'pastille', style: `background:${ch.couleur}` }) : null, fmt[k](r[k], r)))); })))));
-  if (!refs.length) c4.corps.replaceChildren(el('p', { class: 'vide' }, 'Aucune référence relevée.'));
+  if (!refs.length) c4.corps.querySelector('.tableau-wrap').replaceWith(el('p', { class: 'vide' }, 'Aucune référence relevée.'));
   c4.corps.append(el('p', { class: 'note' }, 'Cliquez une ou plusieurs références (5 au plus) pour les comparer sur 12 mois ; un second clic retire la référence. Fourchette habituelle = 80 % des prix relevés (les 10 % les plus bas et les plus hauts, souvent des erreurs de saisie, sont écartés). Prix au-dessus de 17 F seulement ; parts de linéaire supérieures à 100 % écartées.'));
   enfants.push(el('div', { class: 'grille' }, c4.c));
 
   // 5. Comparaison des références choisies : DN et 1er prix par mois (deux graphiques, jamais deux axes)
-  E.references = E.references.filter(x => refs.some(r => r.ref === x.ref));
+  E.references = E.references.filter(x => refsTous.some(r => r.ref === x.ref));
   if (E.references.length) {
     const ch = E.references, seul = ch.length === 1;
     const serie = cle => ch.map(x => { const q = I12.q['p|' + x.ref] || { parMois: {} }; return { nom: x.ref, couleur: x.couleur, valeurs: mois12.map(m => (q.parMois[m] ? q.parMois[m][cle] : null)) }; });
