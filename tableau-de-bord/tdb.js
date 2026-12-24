@@ -74,7 +74,9 @@ const ecartMois = (a, b) => { const [x, y] = a.split('-').map(Number), [u, v] = 
 const casse = s => String(s || '').toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (t, a, b) => a + b.toUpperCase());
 // En jus nectar, Présséa = la gamme 1L, distincte de Présséa 1L 100 %
 const nomMarque = (m, rayon) => (rayon === 'JUS NECTAR' && m === 'PRESSEA' ? 'Présséa 1L' : { KIRENE: 'Kirène', PRESSEA: 'Présséa', 'PRESSEA 100%': 'Présséa 1L 100%', SEO: 'Séo', 'CASAMANCAISE LE JUS': 'Casamançaise Le Jus', CASAMANCAISE: 'Casamançaise', "CANDY'UP": "Candy'Up", '3X': '3X' }[m] || casse(m));
-const nomRayon = r => casse(r).replace(/\bPet\b/, 'PET');
+// Libellés affichés des rayons (demande du 24/12/2026) ; les clés des données ne changent pas
+const NOMS_RAYONS = { 'JUS NECTAR': 'Jus 1L', 'BOISSON AUX FRUITS PET + SACHET': 'Boisson Aux Fruits PET' };
+const nomRayon = r => NOMS_RAYONS[r] || casse(r).replace(/\bPet\b/, 'PET');
 
 // Flèches d'évolution : ▲ en vert (hausse), ▼ en rouge (baisse), demande du 23/12/2026 ; seule l'icône est colorée
 function colorerFleches(racine) {
