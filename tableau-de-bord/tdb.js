@@ -411,11 +411,11 @@ function actualiser() {
     const nomBouton = x => (x.startsWith('m|') ? nomMarque(x.slice(2), E.rayon) : x);
     c3.corps.before(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Format' }, [...formatsP, ...nosP].map(f =>
       el('button', { class: 'basculer' + (f.startsWith('m|') ? ' nos' : ''), 'aria-pressed': String(f === pCh), onclick: () => { E.formatsPrix[E.rayon] = f; actualiser(); } }, nomBouton(f)))));
-    // Format : du plus cher au moins cher ; nos références : du prix le plus bas au plus élevé (demande du 24/12/2026)
+    // Toujours du prix le moins élevé au plus élevé (demande du 24/12/2026)
     const lignesP = avecPrix.filter(d => (mqP ? d.marque === mqP : fmtDe(d) === pCh)).map(d => {
       const q = I.q['p|' + d.l], pq = P.q['p|' + d.l], avant = pq && pq.prix.n ? pq.prix.mode : null;
       return { d, prix: q.prix.mode, avant, n: q.prix.n };
-    }).sort((x, y) => (mqP ? x.prix - y.prix : y.prix - x.prix) || x.d.l.localeCompare(y.d.l));
+    }).sort((x, y) => (x.prix - y.prix) || x.d.l.localeCompare(y.d.l));
     const ecartF = (a, b) => (b === null ? '–' : a === b ? '=' : `${a > b ? '+' : '−'}${Math.abs(a - b).toLocaleString('fr-FR')} F`);
     const maxP = Math.max(...lignesP.map(x => x.prix)) * 1.08;
     const titre3 = c3.c.querySelector('h2').textContent + ' · ' + nomBouton(pCh);
