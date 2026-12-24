@@ -403,7 +403,7 @@ function actualiser() {
   const avecPrix = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && I.q['p|' + d.l] && I.q['p|' + d.l].prix.n);
   const formatsP = [...new Set(avecPrix.map(fmtDe).filter(Boolean))].sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
   const nosP = [...new Set(avecPrix.filter(d => NOS_MARQUES.has(d.marque)).map(d => 'm|' + d.marque))];
-  const c3 = carte(`1er prix par format · ${nomRayon(E.rayon)}`, `Prix le plus relevé · ${periodeTxt} · période préc. : ${compTxt.replace(/^vs /, '')}`, { id: 'prix' });
+  const c3 = carte(`Prix par format · ${nomRayon(E.rayon)}`, `Prix le plus relevé · ${periodeTxt} · période préc. : ${compTxt.replace(/^vs /, '')}`, { id: 'prix' });
   if (formatsP.length || nosP.length) {
     E.formatsPrix = E.formatsPrix || {};
     if (![...formatsP, ...nosP].includes(E.formatsPrix[E.rayon])) E.formatsPrix[E.rayon] = formatsP.includes((E.formats || {})[E.rayon]) ? E.formats[E.rayon] : (formatsP[0] || nosP[0]);
@@ -411,12 +411,11 @@ function actualiser() {
     const nomBouton = x => (x.startsWith('m|') ? nomMarque(x.slice(2), E.rayon) : x);
     c3.corps.before(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Format' }, [...formatsP, ...nosP].map(f =>
       el('button', { class: 'basculer' + (f.startsWith('m|') ? ' nos' : ''), 'aria-pressed': String(f === pCh), onclick: () => { E.formatsPrix[E.rayon] = f; actualiser(); } }, nomBouton(f)))));
-    // Format : du plus cher au moins cher ; nos références : de la plus petite à la plus grande contenance
-    const taille = d => (tdbFormat(d.l) || tdbFormat(d.groupe) || { ml: 1e9 }).ml;
+    // Format : du plus cher au moins cher ; nos références : du prix le plus bas au plus élevé (demande du 24/12/2026)
     const lignesP = avecPrix.filter(d => (mqP ? d.marque === mqP : fmtDe(d) === pCh)).map(d => {
       const q = I.q['p|' + d.l], pq = P.q['p|' + d.l], avant = pq && pq.prix.n ? pq.prix.mode : null;
       return { d, prix: q.prix.mode, avant, n: q.prix.n };
-    }).sort((x, y) => (mqP ? taille(x.d) - taille(y.d) : y.prix - x.prix) || x.d.l.localeCompare(y.d.l));
+    }).sort((x, y) => (mqP ? x.prix - y.prix : y.prix - x.prix) || x.d.l.localeCompare(y.d.l));
     const ecartF = (a, b) => (b === null ? '–' : a === b ? '=' : `${a > b ? '+' : '−'}${Math.abs(a - b).toLocaleString('fr-FR')} F`);
     const maxP = Math.max(...lignesP.map(x => x.prix)) * 1.08;
     const titre3 = c3.c.querySelector('h2').textContent + ' · ' + nomBouton(pCh);
