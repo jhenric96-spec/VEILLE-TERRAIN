@@ -454,17 +454,18 @@ function actualiser() {
   }).filter(Boolean);
   // Filtre du tableau (demande du 24/12/2026) : Tous, un format, ou une de nos marques (ex. Kirène)
   const formatsR = [...new Set(refsTous.map(r => fmtDe(r.d)).filter(Boolean))].sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
-  const nosR = [...new Set(refsTous.filter(r => NOS_MARQUES.has(r.marque)).map(r => 'm|' + r.marque))];
+  const nosR = [...new Set(refsTous.filter(r => NOS_MARQUES.has(r.marque)).map(r => 'm|' + r.marque))]
+    .concat(comparaisonsDe(E.rayon).filter(v => refsTous.some(r => dansChoix(r.d, v, E.rayon))));
   E.filtreRefs = E.filtreRefs || {};
   if (!['', ...formatsR, ...nosR].includes(E.filtreRefs[E.rayon])) E.filtreRefs[E.rayon] = '';
   const fR = E.filtreRefs[E.rayon];
-  const refs = refsTous.filter(r => !fR || (fR.startsWith('m|') ? r.marque === fR.slice(2) : fmtDe(r.d) === fR));
+  const refs = refsTous.filter(r => !fR || dansChoix(r.d, fR, E.rayon));
   const col = E.tri.col;
   refs.sort((a, b) => ((a[col] ?? -1) < (b[col] ?? -1) ? -1 : (a[col] ?? -1) > (b[col] ?? -1) ? 1 : 0) * E.tri.sens || a.ref.localeCompare(b.ref));
   const c4 = carte(`Références · ${nomRayon(E.rayon)}`, `${periodeTxt} · DN = part des visites où la référence est présente · 1er prix = prix le plus relevé · linéaire = part des facings du segment`, { large: true, id: 'references' });
   c4.corps.append(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Filtrer les références' }, ['', ...formatsR, ...nosR].map(f =>
-    el('button', { class: 'basculer' + (f.startsWith('m|') ? ' nos' : ''), 'aria-pressed': String(f === fR), onclick: () => { E.filtreRefs[E.rayon] = f; actualiser(); } },
-      f === '' ? 'Tous' : f.startsWith('m|') ? nomMarque(f.slice(2), E.rayon) : f))));
+    el('button', { class: 'basculer' + (/^[mv]\|/.test(f) ? ' nos' : ''), 'aria-pressed': String(f === fR), onclick: () => { E.filtreRefs[E.rayon] = f; actualiser(); } },
+      f === '' ? 'Tous' : nomChoix(f, E.rayon)))));
   const colonnes = [['ref', 'Référence'], ['marque', 'Marque'], ['dn', 'DN'], ['evol', compTxt], ['prix1', '1er prix'], ['fourchette', 'Fourchette habituelle'], ['lin', 'Linéaire'], ['n', 'Relevés de prix']];
   const fmt = { ref: v => v, marque: v => nomMarque(v, E.rayon), dn: pct, evol: fleche, prix1: prixF, prixMed: prixF, fourchette: (v, r) => (v === null ? '–' : v === r.f2 ? prixF(v) : `${Math.round(v).toLocaleString('fr-FR')} – ${prixF(r.f2)}`), lin: pct, n: nombre };
   c4.corps.append(el('div', { class: 'tableau-wrap' }, el('table', {},
