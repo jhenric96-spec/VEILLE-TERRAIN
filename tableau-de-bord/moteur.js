@@ -15,7 +15,7 @@
    - 1er prix = prix le plus fréquent (> 17 F), le plus bas en cas d'égalité ; prix moyen sur les mêmes relevés ;
    - part de linéaire = somme par visite de round(facing / facing total du segment, 2) ÷ visites où le segment a des
      facings ; parts supérieures à 100 % écartées (saisies aberrantes). */
-const TDB_VERSION = 10;
+const TDB_VERSION = 11;
 const TDB_PRIX_MIN = 17;
 
 // Marques commerciales : nom du groupe Kobo sans le format ; regroupements validés à la main ici
@@ -44,16 +44,19 @@ const TDB_CLASSES_FORMAT = [[90, 110, '10 cl'], [120, 130, '12,5 cl'], [170, 180
   [9000, 12000, '10 L'], [18000, 20000, '19 L']];
 // Regroupements propres à un rayon (demande du 22/12/2026) : en eau plate, 75 cl verre et 1 L avec le 1,5 L, 4,5 L avec le 10 L
 const TDB_FORMATS_RAYON = { 'EAU PLATE': { '75 cl verre': '1,5 L', '1 L': '1,5 L', '4,5 L': '10 L' } };
-// Seuils par rayon : toute contenance égale ou supérieure va dans le format indiqué (eau gazeuse : 75 cl et plus = 1,5 L, demande du 24/12/2026)
-const TDB_FORMATS_SEUIL = { 'EAU GAZEUSE': [750, '1,5 L'] };
+// Tranches par rayon [min ml, max ml, format affiché] (demandes du 24/12/2026) : eau gazeuse, 75 cl et plus = 1,5 L ;
+// boissons aux fruits PET, moins de 500 ml = « 330ML »
+const TDB_FORMATS_SEUIL = { 'EAU GAZEUSE': [[750, Infinity, '1,5 L']], 'BOISSON AUX FRUITS PET + SACHET': [[0, 499, '330ML']] };
 function tdbFormat(libelle, rayon) {
   const s = String(libelle || '').toUpperCase(), m = s.match(/(\d+(?:[,.]\d+)?)\s?(ML|CL|L)\b/);
   if (!m) return null;
   const ml = Math.round(Number(m[1].replace(',', '.')) * (m[2] === 'L' ? 1000 : m[2] === 'CL' ? 10 : 1));
   const c = TDB_CLASSES_FORMAT.find(x => ml >= x[0] && ml <= x[1]);
   const lib = c ? c[2] : ml >= 1000 ? String(ml / 1000).replace('.', ',') + ' L' : String(ml / 10).replace('.', ',') + ' cl';
-  const verre = /VERRE/.test(s), cle = lib + (verre ? ' verre' : ''), seuil = TDB_FORMATS_SEUIL[rayon];
-  const vers = seuil && ml >= seuil[0] ? seuil[1] : (TDB_FORMATS_RAYON[rayon] || {})[cle];
+  const verre = /VERRE/.test(s), cle = lib + (verre ? ' verre' : '');
+  const tranche = (TDB_FORMATS_SEUIL[rayon] || []).find(t => ml >= t[0] && ml <= t[1]);
+  if (tranche) return { cle: tranche[2], ml: tranche[0] === 0 ? tranche[1] : tranche[0] };
+  const vers = (TDB_FORMATS_RAYON[rayon] || {})[cle];
   return vers ? tdbFormat(vers) : { cle, ml: (c ? (c[0] + c[1]) / 2 : ml) + (verre ? 1 : 0) };
 }
 
