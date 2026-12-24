@@ -106,3 +106,4 @@ tr.choisi { background: var(--kirene-clair); }
 .baisse { color: #c62828; }
 .vues.formats .basculer.nos { font-weight: 600; }
 .vues.formats .basculer:not(.nos) + .nos { margin-left: 10px; }
+.pastille { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }

@@ -15,6 +15,14 @@ function couleursPour(marques) {
   const prises = new Set(marques.map(m => COULEUR_MARQUE[m]).filter(Boolean)), libres = PALETTE_MARQUES.filter(c => !prises.has(c));
   return marques.map(m => COULEUR_MARQUE[m] || libres.shift() || 'var(--neutre)');
 }
+// Références comparées : 5 au plus ; chacune garde sa couleur tant qu'elle reste choisie
+function basculerReference(ref) {
+  const i = E.references.findIndex(x => x.ref === ref);
+  if (i >= 0) { E.references.splice(i, 1); return; }
+  if (E.references.length >= PALETTE_MARQUES.length) { alert(`${PALETTE_MARQUES.length} références au plus : retirez-en une avant d'en ajouter une autre.`); return; }
+  const prises = new Set(E.references.map(x => x.couleur));
+  E.references.push({ ref, couleur: PALETTE_MARQUES.find(c => !prises.has(c)) });
+}
 const MOIS_COURTS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.'];
 const MOIS_LONGS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const NOS_MARQUES = new Set(TDB_SIAGRO);
@@ -30,7 +38,7 @@ const PERIODES = [['1m', 'Dernier mois'], ['3m', '3 derniers mois'], ['6m', '6 d
 
 const E = {
   config: null, cubes: {}, annees: new Set(), disponibles: [], dico: [], cube: null, chargement: false,
-  periode: '3m', du: '', au: '', canal: '', enseigne: '', magasin: '', rayon: '', marque: '', reference: '',
+  periode: '3m', du: '', au: '', canal: '', enseigne: '', magasin: '', rayon: '', marque: '', references: [],
   tri: { col: 'dn', sens: -1 }, nosSeules: false, vues: {},
 };
 
@@ -173,7 +181,7 @@ function barreFiltres(du, au, chiffres) {
     champ('Enseigne', sel({ onchange: changer('enseigne', ['magasin']) }, options(enseignes, E.enseigne, 'Toutes')), true),
     champ('Magasin', sel({ onchange: changer('magasin') }, options(magasins, E.magasin, 'Tous')), true),
     (E.canal || E.enseigne || E.magasin) ? el('button', { class: 'lien-reinit', title: 'Tout afficher (retirer canal, enseigne et magasin)', 'aria-label': 'Tout afficher', onclick: () => { E.canal = E.enseigne = E.magasin = ''; actualiser(); } }, '✕') : null),
-    el('div', { class: 'rayons', role: 'group', 'aria-label': 'Rayon' }, rayons.map(r => el('button', { 'aria-pressed': String(r === E.rayon), onclick: () => { E.rayon = r; E.marque = ''; E.reference = ''; actualiser(); } }, nomRayon(r))))));
+    el('div', { class: 'rayons', role: 'group', 'aria-label': 'Rayon' }, rayons.map(r => el('button', { 'aria-pressed': String(r === E.rayon), onclick: () => { E.rayon = r; E.marque = ''; E.references = []; actualiser(); } }, nomRayon(r))))));
 }
 
 /* ---------- Données dérivées ---------- */
@@ -218,7 +226,7 @@ function barres(conteneur, items, { titre, max = 100, format = pct, surClic } = 
 
 // Courbes mensuelles sur un seul axe ; réticule qui suit le mois le plus proche ; noms en bout de courbe s'ils ne se chevauchent pas
 function courbes(conteneur, mois, series, { titre, format = pct, min = 0, max = 100 } = {}) {
-  const W = Math.max(conteneur.clientWidth, 280), H = 230, g = 40, d = series.length > 1 ? 118 : 52, hT = 12, b = 26;
+  const W = Math.max(conteneur.clientWidth, 280), H = 230, g = 40, d = series.length > 1 ? Math.min(210, Math.max(118, Math.max(...series.map(s => s.nom.length)) * 6.6 + 56)) : 52, hT = 12, b = 26;
   const vals = series.flatMap(s => s.valeurs.filter(v => v !== null && v !== undefined));
   if (!vals.length) { conteneur.replaceChildren(el('p', { class: 'vide' }, 'Pas de relevé sur la période.')); return; }
   if (max === null) {   // échelle « ronde » pour les prix
@@ -446,25 +454,31 @@ function actualiser() {
   c4.corps.append(el('div', { class: 'tableau-wrap' }, el('table', {},
     el('thead', {}, el('tr', {}, colonnes.map(([k, t], i) => el('th', { class: i < 2 ? 'g' : null, 'aria-sort': col === k ? (E.tri.sens < 0 ? 'descending' : 'ascending') : null,
       onclick: () => { E.tri = { col: k, sens: col === k ? -E.tri.sens : (i < 2 ? 1 : -1) }; actualiser(); } }, t)))),
-    el('tbody', {}, refs.map(r => el('tr', { class: [NOS_MARQUES.has(r.marque) ? 'nous' : '', r.ref === E.reference ? 'choisi' : ''].join(' ').trim() || null, tabindex: 0,
-      onclick: () => { E.reference = E.reference === r.ref ? '' : r.ref; actualiser(); document.getElementById('detail')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); },
+    el('tbody', {}, refs.map(r => { const ch = E.references.find(x => x.ref === r.ref);
+      return el('tr', { class: [NOS_MARQUES.has(r.marque) ? 'nous' : '', ch ? 'choisi' : ''].join(' ').trim() || null, tabindex: 0, 'aria-selected': String(!!ch),
+      onclick: () => { basculerReference(r.ref); actualiser(); document.getElementById('detail')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); },
       onkeydown: ev => { if (ev.key === 'Enter') ev.currentTarget.click(); } },
-      colonnes.map(([k], i) => el('td', { class: i < 2 ? 'g' : null }, fmt[k](r[k], r)))))))));
+      colonnes.map(([k], i) => el('td', { class: i < 2 ? 'g' : null }, i === 0 && ch ? el('i', { class: 'pastille', style: `background:${ch.couleur}` }) : null, fmt[k](r[k], r)))); })))));
   if (!refs.length) c4.corps.replaceChildren(el('p', { class: 'vide' }, 'Aucune référence relevée.'));
-  c4.corps.append(el('p', { class: 'note' }, 'Cliquez une référence pour son évolution sur 12 mois. Fourchette habituelle = 80 % des prix relevés (les 10 % les plus bas et les plus hauts, souvent des erreurs de saisie, sont écartés). Prix au-dessus de 17 F seulement ; parts de linéaire supérieures à 100 % écartées.'));
+  c4.corps.append(el('p', { class: 'note' }, 'Cliquez une ou plusieurs références (5 au plus) pour les comparer sur 12 mois ; un second clic retire la référence. Fourchette habituelle = 80 % des prix relevés (les 10 % les plus bas et les plus hauts, souvent des erreurs de saisie, sont écartés). Prix au-dessus de 17 F seulement ; parts de linéaire supérieures à 100 % écartées.'));
   enfants.push(el('div', { class: 'grille' }, c4.c));
 
-  // 5. Détail d'une référence : DN et 1er prix par mois (deux graphiques, jamais deux axes)
-  const R = refs.find(r => r.ref === E.reference);
-  if (R) {
-    const q12 = I12.q['p|' + R.ref] || { parMois: {} };
+  // 5. Comparaison des références choisies : DN et 1er prix par mois (deux graphiques, jamais deux axes)
+  E.references = E.references.filter(x => refs.some(r => r.ref === x.ref));
+  if (E.references.length) {
+    const ch = E.references, seul = ch.length === 1;
+    const serie = cle => ch.map(x => { const q = I12.q['p|' + x.ref] || { parMois: {} }; return { nom: x.ref, couleur: x.couleur, valeurs: mois12.map(m => (q.parMois[m] ? q.parMois[m][cle] : null)) }; });
+    const sDn = serie('dn'), sPrix = serie('prixMode');
     const g2 = el('div', { class: 'grille', id: 'detail' });
-    const cd = carte(`${R.ref} · DN par mois`, `12 derniers mois jusqu'à ${nomMoisLong(au)}`, { id: 'detail-dn' });
-    avecBascule(cd, corps => courbes(corps, mois12, [{ nom: R.ref, couleur: 'var(--s1)', valeurs: mois12.map(m => (q12.parMois[m] ? q12.parMois[m].dn : null)) }], { titre: cd.c.querySelector('h2').textContent }),
-      () => tableSimple(['Mois', 'DN'], mois12.map(m => [nomMoisLong(m), pct(q12.parMois[m] && q12.parMois[m].dn)])));
-    const cp = carte(`${R.ref} · 1er prix par mois`, 'Prix le plus relevé chaque mois', { id: 'detail-prix' });
-    avecBascule(cp, corps => courbes(corps, mois12, [{ nom: R.ref, couleur: 'var(--s1)', valeurs: mois12.map(m => (q12.parMois[m] ? q12.parMois[m].prixMode : null)) }], { titre: cp.c.querySelector('h2').textContent, format: prixF, max: null }),
-      () => tableSimple(['Mois', '1er prix', 'Prix médian'], mois12.map(m => [nomMoisLong(m), prixF(q12.parMois[m] && q12.parMois[m].prixMode), prixF(q12.parMois[m] && q12.parMois[m].prixMed)])));
+    const nom = seul ? ch[0].ref : 'Comparaison';
+    const cd = carte(`${nom} · DN par mois`, `12 derniers mois jusqu'à ${nomMoisLong(au)}${seul ? '' : ` · ${ch.length} références`}`, { id: 'detail-dn' });
+    avecBascule(cd, corps => courbes(corps, mois12, sDn, { titre: cd.c.querySelector('h2').textContent }),
+      () => tableSimple(['Mois', ...sDn.map(x => x.nom)], mois12.map((m, i) => [nomMoisLong(m), ...sDn.map(x => pct(x.valeurs[i]))])));
+    const cp = carte(`${nom} · 1er prix par mois`, 'Prix le plus relevé chaque mois', { id: 'detail-prix' });
+    avecBascule(cp, corps => courbes(corps, mois12, sPrix, { titre: cp.c.querySelector('h2').textContent, format: prixF, max: null }),
+      () => tableSimple(['Mois', ...sPrix.map(x => x.nom)], mois12.map((m, i) => [nomMoisLong(m), ...sPrix.map(x => prixF(x.valeurs[i]))])));
+    const effacer = el('button', { class: 'basculer', onclick: () => { E.references = []; actualiser(); } }, 'Effacer la sélection');
+    cd.c.querySelector('.carte-tete').append(effacer);
     g2.append(cd.c, cp.c);
     enfants.push(g2);
   }
