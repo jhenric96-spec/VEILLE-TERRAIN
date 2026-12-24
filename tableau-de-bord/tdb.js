@@ -61,6 +61,7 @@ function sv(tag, attrs, ...enfants) {
   for (const e of enfants.flat()) if (e !== null && e !== undefined) n.append(e.nodeType ? e : document.createTextNode(String(e)));
   return n;
 }
+const visible = v => v !== null && v !== undefined && Math.round(v) > 0;   // DN affichée « 0 % » = masquée partout (24/12/2026)
 const pct = v => (v === null || v === undefined ? '–' : `${Math.round(v)} %`);
 const prixF = v => (v === null || v === undefined ? '–' : `${Math.round(v).toLocaleString('fr-FR')} F`);
 const nombre = v => Number(v || 0).toLocaleString('fr-FR');
@@ -168,11 +169,13 @@ function anneesUtiles(du, au) {
 }
 
 function barreFiltres(du, au, chiffres) {
-  const mags = E.cube.mag;
+  const moisIdx = new Set(E.cube.mois.map((m, i) => (m >= du && m <= au ? i : -1)).filter(i => i >= 0));
+  const vus = new Set(E.cube.visites.filter(v => moisIdx.has(v[0])).map(v => v[1]));
+  const mags = E.cube.mag.filter((m, i) => vus.has(i) || m[0] === E.magasin);
   const options = (vals, actuel, tous) => [el('option', { value: '' }, tous), ...vals.map(v => el('option', { value: v, selected: v === actuel }, casse(v)))];
   const uniques = a => [...new Set(a.filter(Boolean))].sort((x, y) => x.localeCompare(y, 'fr'));
-  const canaux = uniques(mags.map(m => m[2]));
-  const enseignes = uniques(mags.filter(m => !E.canal || m[2] === E.canal).map(m => m[1]));
+  const canaux = uniques(mags.map(m => m[2]).concat(E.canal));
+  const enseignes = uniques(mags.filter(m => !E.canal || m[2] === E.canal).map(m => m[1]).concat(E.enseigne));
   const magasins = uniques(mags.filter(m => (!E.canal || m[2] === E.canal) && (!E.enseigne || m[1] === E.enseigne)).map(m => m[0]));
   const changer = (cle, reinit = []) => ev => { E[cle] = ev.target.value; reinit.forEach(k => { E[k] = ''; }); actualiser(); };
   const mois = E.cube.mois.slice().sort().reverse();
@@ -354,7 +357,7 @@ function actualiser() {
 
   const grille = el('div', { class: 'grille' });
   // 1. Présence des marques dans le rayon
-  const marques = marquesDuRayon(I, E.rayon), Pm = Object.fromEntries(marquesDuRayon(P, E.rayon).map(x => [x.marque, x.dn]));
+  const marques = marquesDuRayon(I, E.rayon).filter(x => visible(x.dn)), Pm = Object.fromEntries(marquesDuRayon(P, E.rayon).map(x => [x.marque, x.dn]));
   const c1 = carte(`Présence des marques · ${nomRayon(E.rayon)}`, `Part des visites où la marque est vue · ${periodeTxt}`, { id: 'presence' });
   const items = marques.slice(0, 14).map(x => ({ libelle: nomMarque(x.marque, E.rayon), cle: x.marque, valeur: x.dn, accent: NOS_MARQUES.has(x.marque),
     detail: `${nombre(x.v.oui)} visites sur ${nombre(I.visites)}${Pm[x.marque] !== undefined ? ` · ${fleche(ecartPts(x.dn, Pm[x.marque]))} ${compTxt}` : ''}` }));
@@ -384,7 +387,7 @@ function actualiser() {
   const parFormat = {};
   for (const [k, v] of Object.entries(I.q)) {
     const p = k.split('|');
-    if (p[0] === 'f' && p[1] === E.rayon && v.posees > 0) (parFormat[p[2]] = parFormat[p[2]] || []).push({ marque: p[3], dn: v.dn, v });
+    if (p[0] === 'f' && p[1] === E.rayon && v.posees > 0 && visible(v.dn)) (parFormat[p[2]] = parFormat[p[2]] || []).push({ marque: p[3], dn: v.dn, v });
   }
   const formats = Object.keys(parFormat).sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
   const Pf = k => (P.q[k] && P.q[k].posees ? P.q[k].dn : undefined);
@@ -403,7 +406,7 @@ function actualiser() {
       [...nosM, ...vsM].map(m => el('button', { class: 'basculer nos', 'aria-pressed': String(m === fCh), onclick: () => { E.formats[E.rayon] = m; actualiser(); } }, nomChoix(m, E.rayon)))));
     // Barres = références (marque + format), de la plus présente à la moins présente (demande du 23/12/2026) :
     // bouton format = toutes les références de ce format ; bouton Kirène = nos références du rayon
-    const refsC = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && I.q['p|' + d.l] && I.q['p|' + d.l].posees && dansChoix(d, fCh, E.rayon))
+    const refsC = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && I.q['p|' + d.l] && visible(I.q['p|' + d.l].dn) && dansChoix(d, fCh, E.rayon))
       .map(d => ({ d, q: I.q['p|' + d.l] })).sort((x, y) => y.q.dn - x.q.dn || x.d.l.localeCompare(y.d.l));
     const itemsC = refsC.slice(0, 20).map(({ d, q }) => {
       const pr = Pf('p|' + d.l);
@@ -416,7 +419,7 @@ function actualiser() {
 
   // 3. 1er prix par format (et nos références) : graphique, et tableau vs période précédente (demande du 23/12/2026)
   const fmtDe = d => (tdbFormat(d.l, E.rayon) || tdbFormat(d.groupe, E.rayon) || {}).cle;
-  const avecPrix = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && I.q['p|' + d.l] && I.q['p|' + d.l].prix.n);
+  const avecPrix = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && I.q['p|' + d.l] && I.q['p|' + d.l].prix.n && visible(I.q['p|' + d.l].dn));
   const formatsP = [...new Set(avecPrix.map(fmtDe).filter(Boolean))].sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
   const nosP = [...new Set(avecPrix.filter(d => NOS_MARQUES.has(d.marque)).map(d => 'm|' + d.marque))];
   const c3 = carte(`Prix par format · ${nomRayon(E.rayon)}`, `Prix le plus relevé · ${periodeTxt} · période préc. : ${compTxt.replace(/^vs /, '')}`, { id: 'prix' });
@@ -449,7 +452,7 @@ function actualiser() {
   // 4. Références du rayon : DN, prix, linéaire
   const refsTous = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon).map(d => {
     const q = I.q['p|' + d.l], p = P.q['p|' + d.l];
-    if (!q || !q.posees) return null;
+    if (!q || !q.posees || !visible(q.dn)) return null;
     return { d, ref: d.l, marque: d.marque, dn: q.dn, evol: p && p.posees ? ecartPts(q.dn, p.dn) : null, prix1: q.prix.mode, prixMed: q.prix.med, fourchette: q.prix.p10, f2: q.prix.p90, n: q.prix.n, lin: q.lineaire, q };
   }).filter(Boolean);
   // Filtre du tableau (demande du 24/12/2026) : Tous, un format, ou une de nos marques (ex. Kirène)
