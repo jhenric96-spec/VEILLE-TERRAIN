@@ -81,11 +81,11 @@ const prixF = v => (v === null || v === undefined ? '–' : `${Math.round(v).toL
 const nombre = v => Number(v || 0).toLocaleString('fr-FR');
 const ecartPts = (a, b) => (a === null || a === undefined || b === null || b === undefined ? null : Math.round((a - b) * 10) / 10);
 const fleche = d => (d === null ? '' : d > 0 ? `▲ +${String(d).replace('.', ',')} pt` : d < 0 ? `▼ ${String(d).replace('.', ',')} pt` : '= stable');
-// Marge du détaillant (TRADI., demande du 28/12/2026) : PV unité − PA colis ÷ unités du colis ; taux = marge ÷ prix d'achat unitaire
+// Marge du détaillant (TRADI., demande du 28/12/2026) : PV unité − PA colis ÷ unités du colis ; taux = marge ÷ PV unité (% du prix de vente, décision du 28/12/2026)
 function marge(pv, pa, colis) {
   if (pv === null || pv === undefined || pa === null || pa === undefined || !colis) return null;
   const pau = pa / colis, m = pv - pau;
-  return { pv, pa, colis, pau, m, taux: pau ? m / pau * 100 : null };
+  return { pv, pa, colis, pau, m, taux: pv ? m / pv * 100 : null };
 }
 const tauxF = v => (v === null || v === undefined ? '–' : `${Math.round(v)} %`);
 const nomMois = m => { const [a, n] = m.split('-'); return `${MOIS_COURTS[Number(n) - 1]} ${a.slice(2)}`; };
@@ -511,7 +511,7 @@ function actualiser() {
     const sansColis = lignesP.filter(x => !x.d.colis).map(x => x.d.l);
     const vueMarge = { nom: 'Marge', dessiner: corps => {
       if (lignesM.length) barres(corps, lignesM.slice(0, 20).map(x => ({ libelle: x.d.l, valeur: x.mg.m, accent: NOS_MARQUES.has(x.d.marque),
-        detail: `acheté ${prixF(x.mg.pa)} le colis de ${x.mg.colis} = ${prixF(x.mg.pau)} l'unité · vendu ${prixF(x.mg.pv)} · taux de marge ${tauxF(x.mg.taux)}${x.mgAvant ? ` · ${compTxt} : ${prixF(x.mgAvant.m)}` : ''}` })),
+        detail: `acheté ${prixF(x.mg.pa)} le colis de ${x.mg.colis} = ${prixF(x.mg.pau)} l'unité · vendu ${prixF(x.mg.pv)} · marge ${tauxF(x.mg.taux)} du PV${x.mgAvant ? ` · ${compTxt} : ${prixF(x.mgAvant.m)}` : ''}` })),
         { titre: `Marge détaillant · ${nomRayon(E.rayon)} · ${nomBouton(pCh)}`, max: Math.max(1, ...lignesM.map(x => x.mg.m)) * 1.08, format: prixF });
       else corps.replaceChildren(el('p', { class: 'vide' }, 'Marge non calculable : prix d\'achat ou unités par colis manquants.'));
       if (sansColis.length) corps.append(el('p', { class: 'note' }, `Unités par colis inconnues (marge non calculée) : ${sansColis.join(', ')}.`));
@@ -522,7 +522,7 @@ function actualiser() {
       { nom: tradi ? 'Prix de vente' : 'Graphique', dessiner: corps => barres(corps, lignesP.slice(0, 20).map(x => ({ libelle: x.d.l, valeur: x.prix, accent: NOS_MARQUES.has(x.d.marque),
         detail: `${nombre(x.n)} relevés${tradi && paDe(x.d.l) !== null ? ` · PA colis : ${prixF(paDe(x.d.l))}` : ''}${x.avant !== null ? ` · ${compTxt} : ${prixF(x.avant)} (${ecartF(x.prix, x.avant)})` : ''}` })), { titre: titre3, max: maxP, format: prixF }) },
       { nom: 'Tableau', dessiner: corps => corps.replaceChildren(tradi
-        ? tableSimple(['Référence', 'PV unité', 'PA colis', 'Unités', 'PA unité', 'Marge / unité', 'Taux de marge', `Marge ${compTxt}`, 'Relevés de PV'],
+        ? tableSimple(['Référence', 'PV unité', 'PA colis', 'Unités', 'PA unité', 'Marge / unité', 'Marge (% du PV)', `Marge ${compTxt}`, 'Relevés de PV'],
           lignesP.map(x => [x.d.l, prixF(x.prix), prixF(paDe(x.d.l)), x.d.colis || '–', x.mg ? prixF(x.mg.pau) : '–', x.mg ? prixF(x.mg.m) : '–', tauxF(x.mg && x.mg.taux), ecartM(x.mg, x.mgAvant), nombre(x.n)]))
         : tableSimple(['Référence', '1er prix', 'Période préc.', 'Écart', 'Relevés de prix'],
           lignesP.map(x => [x.d.l, prixF(x.prix), prixF(x.avant), ecartF(x.prix, x.avant), nombre(x.n)]))) },
@@ -553,7 +553,7 @@ function actualiser() {
     el('button', { class: 'basculer' + (/^[mv]\|/.test(f) ? ' nos' : ''), 'aria-pressed': String(f === fR), onclick: () => { E.filtreRefs[E.rayon] = f; actualiser(); } },
       f === '' ? 'Tous' : nomChoix(f, E.rayon)))));
   // TRADI. : pas de facings (pas de linéaire) ; PV unité et PA colis
-  const colonnes = tradi ? [['ref', 'Référence'], ['marque', 'Marque'], ['dn', 'DN'], ['evol', compTxt], ['prix1', 'PV unité'], ['pa', 'PA colis'], ['marge', 'Marge / unité'], ['taux', 'Taux de marge'], ['n', 'Relevés de PV']]
+  const colonnes = tradi ? [['ref', 'Référence'], ['marque', 'Marque'], ['dn', 'DN'], ['evol', compTxt], ['prix1', 'PV unité'], ['pa', 'PA colis'], ['marge', 'Marge / unité'], ['taux', 'Marge (% du PV)'], ['n', 'Relevés de PV']]
     : [['ref', 'Référence'], ['marque', 'Marque'], ['dn', 'DN'], ['evol', compTxt], ['prix1', '1er prix'], ['fourchette', 'Fourchette habituelle'], ['lin', 'Linéaire'], ['n', 'Relevés de prix']];
   const fmt = { ref: v => v, marque: v => nomMarque(v, E.rayon), dn: pct, evol: fleche, prix1: prixF, pa: prixF, marge: prixF, taux: tauxF, prixMed: prixF, fourchette: (v, r) => (v === null ? '–' : v === r.f2 ? prixF(v) : `${Math.round(v).toLocaleString('fr-FR')} – ${prixF(r.f2)}`), lin: pct, n: nombre };
   c4.corps.append(el('div', { class: 'tableau-wrap' }, el('table', {},
@@ -566,7 +566,7 @@ function actualiser() {
       colonnes.map(([k], i) => el('td', { class: i < 2 ? 'g' : null }, i === 0 && ch ? el('i', { class: 'pastille', style: `background:${ch.couleur}` }) : null, fmt[k](r[k], r)))); })))));
   if (!refs.length) c4.corps.querySelector('.tableau-wrap').replaceWith(el('p', { class: 'vide' }, 'Aucune référence relevée.'));
   c4.corps.append(el('p', { class: 'note' }, tradi
-    ? 'Cliquez une ou plusieurs références (5 au plus) pour les comparer sur 12 mois ; un second clic retire la référence. Marge du détaillant par unité = PV unité − PA colis ÷ unités du colis ; taux de marge = marge ÷ prix d\'achat unitaire. Prix les plus relevés, au-dessus de 17 F seulement.'
+    ? 'Cliquez une ou plusieurs références (5 au plus) pour les comparer sur 12 mois ; un second clic retire la référence. Marge du détaillant par unité = PV unité − PA colis ÷ unités du colis ; marge en % = marge ÷ PV unité. Prix les plus relevés, au-dessus de 17 F seulement.'
     : 'Cliquez une ou plusieurs références (5 au plus) pour les comparer sur 12 mois ; un second clic retire la référence. Fourchette habituelle = 80 % des prix relevés (les 10 % les plus bas et les plus hauts, souvent des erreurs de saisie, sont écartés). Prix au-dessus de 17 F seulement ; parts de linéaire supérieures à 100 % écartées.'));
   enfants.push(el('div', { class: 'grille' }, c4.c));
 
