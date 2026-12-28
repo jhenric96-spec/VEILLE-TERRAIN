@@ -212,16 +212,31 @@ function marquesDuRayon(I, rayon) {
 }
 /* ---------- Graphiques ---------- */
 // Barres horizontales classées : nos marques en bleu Kirène, les autres en gris ; valeur au bout de la barre
+// Largeur réelle d'un libellé (police des graphiques : 11 px, gras pour nos marques)
+const mesurer = (() => { let ctx = null; return (t, gras) => {
+  ctx = ctx || document.createElement('canvas').getContext('2d');
+  ctx.font = `${gras ? '600 ' : ''}11px ${getComputedStyle(document.body).fontFamily}`;
+  return ctx.measureText(t).width; }; })();
+// Libellé coupé (…) seulement s'il dépasse la place disponible
+function couperLibelle(t, place, gras) {
+  if (mesurer(t, gras) <= place) return t;
+  let c = t; while (c.length > 1 && mesurer(c + '…', gras) > place) c = c.slice(0, -1);
+  return c.trimEnd() + '…';
+}
 function barres(conteneur, items, { titre, max = 100, format = pct, surClic } = {}) {
-  const W = Math.max(conteneur.clientWidth, 280), lib = Math.min(170, W * 0.34), droite = 52, h = 18, pas = 30, H = items.length * pas + 8;
+  // Zone des libellés à la taille du plus long nom (au plus la moitié du graphique), marge de 12 px à gauche :
+  // le nom ne touche jamais le bord de la carte (demande du 28/12/2026)
+  const W = Math.max(conteneur.clientWidth, 280), marge = 12, ecart = 8, droite = 56, h = 18, pas = 30, H = items.length * pas + 8;
+  const besoin = Math.max(0, ...items.map(it => mesurer(it.libelle, it.accent))) + marge + ecart;
+  const lib = Math.round(Math.min(Math.max(besoin, 90), W * 0.5)), place = lib - marge - ecart;
   const x = v => lib + (W - lib - droite) * Math.max(0, Math.min(1, (v || 0) / max));
   const svg = sv('svg', { viewBox: `0 0 ${W} ${H}`, height: H, role: 'img', 'aria-label': titre });
   items.forEach((it, i) => {
-    const y = 4 + i * pas, x1 = x(it.valeur), lb = it.libelle.length > 24 ? it.libelle.slice(0, 23) + '…' : it.libelle;
+    const y = 4 + i * pas, x1 = x(it.valeur), lb = couperLibelle(it.libelle, place, it.accent);
     const larg = Math.max(0, x1 - lib), r = Math.min(4, larg);
     const g = sv('g', { class: 'cible', tabindex: 0, role: 'listitem', 'aria-label': `${it.libelle} : ${format(it.valeur)}` },
       sv('rect', { x: 0, y: y - 4, width: W, height: pas, fill: 'transparent' }),
-      sv('text', { x: lib - 8, y: y + h / 2 + 4, 'text-anchor': 'end', style: it.accent ? 'fill:var(--encre);font-weight:600' : null }, lb),
+      sv('text', { x: lib - ecart, y: y + h / 2 + 4, 'text-anchor': 'end', style: it.accent ? 'fill:var(--encre);font-weight:600' : null }, lb),
       larg > 0 ? sv('path', { class: 'barre', fill: it.accent ? 'var(--kirene)' : 'var(--neutre)',
         d: `M${lib},${y} h${larg - r} a${r},${r} 0 0 1 ${r},${r} v${h - 2 * r} a${r},${r} 0 0 1 ${-r},${r} h${-(larg - r)} z` }) : null,
       sv('text', { class: 'val', x: x1 + 6, y: y + h / 2 + 4 }, format(it.valeur)));
