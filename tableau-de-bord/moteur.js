@@ -15,7 +15,7 @@
    - 1er prix = prix le plus fréquent (> 17 F), le plus bas en cas d'égalité ; prix moyen sur les mêmes relevés ;
    - part de linéaire = somme par visite de round(facing / facing total du segment, 2) ÷ visites où le segment a des
      facings ; parts supérieures à 100 % écartées (saisies aberrantes). */
-const TDB_VERSION = 13;
+const TDB_VERSION = 14;
 const TDB_PRIX_MIN = 17;
 
 // Marques commerciales : nom du groupe Kobo sans le format ; regroupements validés à la main ici
@@ -59,6 +59,15 @@ function tdbFormat(libelle, rayon) {
   if (tranche) return { cle: tranche[2], ml: tranche[0] === 0 ? tranche[1] : tranche[0] };
   const vers = (TDB_FORMATS_RAYON[rayon] || {})[cle];
   return vers ? tdbFormat(vers) : { cle, ml: (c ? (c[0] + c[1]) / 2 : ml) + (verre ? 1 : 0) };
+}
+
+/* Anciens noms de références -> nom actuel (demande du 28/12/2026) : les relevés sous l'ancien nom sont comptés sous
+   le nouveau. Kobo « PRESSEA FRESH ORANGE 25CL CANETTE » = application « PRESSEA ORANGE 25CL CANETTE » (jamais posées
+   ensemble dans une même visite). */
+const TDB_ALIAS = [[/^PRESSEA FRESH (.+ 25CL CANETTE)$/, 'PRESSEA $1']];
+function tdbNomActuel(l) {
+  for (let i = 0; i < TDB_ALIAS.length; i++) if (TDB_ALIAS[i][0].test(l)) return l.replace(TDB_ALIAS[i][0], TDB_ALIAS[i][1]);
+  return l;
 }
 
 function tdbMarque(groupe) {
@@ -169,7 +178,8 @@ function tdbCube(entetes, lignes, dico, source) {
       }
       const demandee = !tdbVide(v) || (x.g >= 0 && !tdbVide(l[x.g]));
       if (!demandee) return;
-      const qi = index('q', (d.type === 'groupe' ? 'g|' : 'p|') + d.l, [d.type === 'groupe' ? 'g' : 'p', d.l]);
+      const nom = d.type === 'groupe' ? d.l : tdbNomActuel(d.l);
+      const qi = index('q', (d.type === 'groupe' ? 'g|' : 'p|') + nom, [d.type === 'groupe' ? 'g' : 'p', nom]);
       poser(qi);
       if (!tdbOui(v)) return;
       const f = fait(qi);
@@ -330,4 +340,4 @@ function tdbIndicateurs(c, filtre, dico) {
   return sortie;
 }
 
-if (typeof module !== 'undefined') module.exports = { TDB_REGROUPEMENTS, tdbFormat, tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };
+if (typeof module !== 'undefined') module.exports = { TDB_REGROUPEMENTS, tdbFormat, tdbNomActuel, tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };
