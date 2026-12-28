@@ -15,7 +15,7 @@
    - 1er prix = prix le plus fréquent (> 17 F), le plus bas en cas d'égalité ; prix moyen sur les mêmes relevés ;
    - part de linéaire = somme par visite de round(facing / facing total du segment, 2) ÷ visites où le segment a des
      facings ; parts supérieures à 100 % écartées (saisies aberrantes). */
-const TDB_VERSION = 14;
+const TDB_VERSION = 15;
 const TDB_PRIX_MIN = 17;
 
 // Marques commerciales : nom du groupe Kobo sans le format ; regroupements validés à la main ici
@@ -64,9 +64,11 @@ function tdbFormat(libelle, rayon) {
 /* Anciens noms de références -> nom actuel (demande du 28/12/2026) : les relevés sous l'ancien nom sont comptés sous
    le nouveau. Kobo « PRESSEA FRESH ORANGE 25CL CANETTE » = application « PRESSEA ORANGE 25CL CANETTE » (jamais posées
    ensemble dans une même visite). */
-const TDB_ALIAS = [[/^PRESSEA FRESH (.+ 25CL CANETTE)$/, 'PRESSEA $1']];
+// Règles appliquées dans l'ordre (une règle peut reprendre le résultat de la précédente)
+const TDB_ALIAS = [[/^PRESSEA FRESH (.+ 25CL CANETTE)$/, 'PRESSEA $1'],
+  [/^PRESSEA ANANAS COCO 25CL CANETTE$/, 'PRESSEA COCO ANANAS 25CL CANETTE']];   // nom affiché demandé le 28/12/2026
 function tdbNomActuel(l) {
-  for (let i = 0; i < TDB_ALIAS.length; i++) if (TDB_ALIAS[i][0].test(l)) return l.replace(TDB_ALIAS[i][0], TDB_ALIAS[i][1]);
+  for (let i = 0; i < TDB_ALIAS.length; i++) if (TDB_ALIAS[i][0].test(l)) l = l.replace(TDB_ALIAS[i][0], TDB_ALIAS[i][1]);
   return l;
 }
 
@@ -100,6 +102,8 @@ function tdbDictionnaire(produits, kobo) {
     if (/^(Produit|Parfum)/.test(p.nature)) ajouter({ l: p.question, type: 'produit', rayon, groupe: p.depend_de || '', marque: tdbMarque(p.depend_de || p.question), total: p.total || '' });
     else ajouter({ l: p.question, type: 'groupe', rayon, groupe: p.question, marque: tdbMarque(p.question), total: '' });
   });
+  // Nom actuel sans colonne à lui (ex. PRESSEA COCO ANANAS 25CL CANETTE) : entrée ajoutée pour l'affichage, aucune colonne lue
+  dico.filter(d => d.type === 'produit' && tdbNomActuel(d.l) !== d.l).forEach(d => ajouter(Object.assign({}, d, { l: tdbNomActuel(d.l) })));
   return dico;
 }
 
