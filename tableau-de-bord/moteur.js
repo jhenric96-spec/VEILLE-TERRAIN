@@ -23,7 +23,8 @@ const TDB_MARQUES = {
   'PRESSEA SELECTION 100%': 'PRESSEA 100%', 'PRESSEA FRESH': 'PRESSEA', 'MINI PRESSEA': 'PRESSEA', 'PRESSEA MINI': 'PRESSEA',
   'LA PETILLANTE KIRENE': 'KIRENE', 'LA PETILLANTE': 'KIRENE', 'KIRENE LA PREMIUM': 'KIRENE',
   'CASAMANCAISE GAZEUSE': 'CASAMANCAISE', 'SOLEA GAZEUSE': 'SOLEA', '3X ENERGY': '3X', 'AUCHAN PETILLANTE': 'AUCHAN',
-  'TAMPICO CITRUS': 'TAMPICO', 'VALENCIA ABTAL': 'VALENCIA', 'VALENCIA TWIST': 'VALENCIA',
+  'TAMPICO CITRUS': 'TAMPICO', 'SAMA O': "SAMA'O", 'JET VANILLE': 'JET',   // noms TRADI. (28/12/2026)
+  'VALENCIA ABTAL': 'VALENCIA', 'VALENCIA TWIST': 'VALENCIA',
 };
 // Présséa 1L 100 % suivie à part de Présséa 1L (demande du 22/12/2026)
 const TDB_SIAGRO = ['KIRENE', 'PRESSEA', 'PRESSEA 100%', 'CANDIA', "CANDY'UP", 'FAYA'];
@@ -136,7 +137,7 @@ function tdbCube(entetes, lignes, dico, source) {
   const groupeCol = g => (('PRESENCE ' + g) in pos ? pos['PRESENCE ' + g] : g in pos ? pos[g] : -1);
   const qs = [];
   dico.forEach(d => {
-    if (d.type === 'produit' && d.l in pos) qs.push({ d, i: pos[d.l], prix: pos['PRIX ' + d.l], facing: pos['FACING ' + d.l], tot: d.total in pos ? pos[d.total] : undefined, g: d.groupe ? groupeCol(d.groupe) : -1 });
+    if (d.type === 'produit' && d.l in pos) qs.push({ d, i: pos[d.l], prix: pos['PRIX ' + d.l], pa: pos['PA ' + d.l], facing: pos['FACING ' + d.l], tot: d.total in pos ? pos[d.total] : undefined, g: d.groupe ? groupeCol(d.groupe) : -1 });
     if (d.type === 'groupe' && d.l in pos) qs.push({ d, i: pos[d.l] });
     if (d.type === 'total' && d.l in pos) qs.push({ d, i: pos[d.l] });
   });
@@ -193,6 +194,9 @@ function tdbCube(entetes, lignes, dico, source) {
       if (d.type !== 'produit') return;
       const p = x.prix === undefined ? NaN : tdbNombre(l[x.prix]);
       if (p > TDB_PRIX_MIN) f[3][p] = (f[3][p] || 0) + 1;
+      // Prix d'achat (TRADI. : PA … au colis) : histogramme à part, clé a|PRODUIT
+      const pa = x.pa === undefined ? NaN : tdbNombre(l[x.pa]);
+      if (pa > TDB_PRIX_MIN) { const fp = fait(index('q', 'a|' + nom, ['a', nom])); fp[0]++; fp[3][pa] = (fp[3][pa] || 0) + 1; }
       const fa = x.facing === undefined ? NaN : tdbNombre(l[x.facing]), t = x.tot === undefined ? NaN : tdbNombre(l[x.tot]);
       if (fa > 0 && t > 0) { const part = Math.round(fa / t * 100); if (part <= 100) { f[1] += part; f[2]++; } }
     });
@@ -221,6 +225,52 @@ function tdbSortie(c, visites, faits, posees, nonPosees) {
   Object.keys(posees).forEach(k => c.posees.push(k.split('|').map(Number).concat(posees[k])));
   Object.keys(nonPosees || {}).forEach(k => c.nonPosees.push(k.split('|').map(Number).concat(nonPosees[k])));
   return c;
+}
+
+/* ---------- TRADI. - AUDIT (page TRADI., 28/12/2026) ----------
+   Même moteur que GMS. Les produits du questionnaire TRADI. (rayons EAU PLATE, JUS, LAIT, BOISSON ENERGISANTE) sont
+   rangés dans les rayons de GMS pour garder les mêmes règles de formats et de boutons. Le point de vente tient le rôle
+   du magasin, le TYPE PDV celui de l'enseigne et la zone (DAKAR 1 … 5, MBOUR, THIES) celui du canal.
+   1er prix = PV (prix de vente à l'unité) ; PA (prix d'achat au colis) à part, clé a|PRODUIT. */
+function tdbRayonTradi(rayon, produit) {
+  const r = tdbRayon(rayon), s = String(produit || '').toUpperCase();
+  if (r === 'JUS') return /CANETTE/.test(s) ? 'JUS CANETTE' : /\b1\s?L\b/.test(s) ? 'JUS NECTAR' : /\bPET\b|SACHET/.test(s) ? 'BOISSON AUX FRUITS PET + SACHET' : 'JUS PETITS FORMATS';
+  if (r === 'LAIT') return /EDGE|VANILLE|COCO|FRAISE|CHOCO|AROM/.test(s) ? 'LAIT AROMATISE' : 'LAIT BLANC';
+  return r;
+}
+// produits = lignes de l'onglet « Produits TRADI » ({ rayon, marque, produit })
+function tdbDictionnaireTradi(produits) {
+  const dico = [], vus = {};
+  (produits || []).forEach(p => {
+    const l = String(p.produit || '').toUpperCase().replace(/\s+/g, ' ').trim();
+    if (!l || vus[l]) return;
+    vus[l] = 1;
+    dico.push({ l, type: 'produit', rayon: tdbRayonTradi(p.rayon, l), groupe: '', marque: tdbMarque(p.marque || l), total: '' });
+  });
+  return dico;
+}
+// Zone d'un secteur Kobo : « DAKAR 1 / MEDINA » -> DAKAR 1 ; « REGIONS / THIES » -> THIES
+function tdbZone(s) {
+  const p = String(s || '').toUpperCase().split('/').map(x => x.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  return !p.length ? '' : p[0] === 'REGIONS' && p[1] ? p[1] : p[0];
+}
+/* Lignes de TRADI. - AUDIT (application) ou de l'export Kobo. pdvs = { 'NOM OU CODE EN MAJUSCULES': [nom, secteur] }
+   (onglet « Points de vente TRADI ») ; une colonne SECTEUR dans les lignes passe avant. Hors liste : tenancier (- adresse). */
+function tdbCubeTradi(entetes, lignes, dico, source, pdvs) {
+  const e = entetes.map(x => String(x == null ? '' : x).trim()), col = k => e.indexOf(k);
+  const iPdv = col('POINT DE VENTE'), iTen = col('NOM & PRENOM TENANCIER'), iAdr = col('ADRESSE'), iType = col('TYPE PDV'), iSect = col('SECTEUR');
+  const pv = dico.filter(d => d.type === 'produit' && col('PV ' + d.l) >= 0 && col('PRIX ' + d.l) < 0).map(d => [d.l, col('PV ' + d.l)]);
+  const val = (l, i) => (i < 0 || tdbVide(l[i]) ? '' : String(l[i]).replace(/\s+/g, ' ').trim());
+  const lig = lignes.map(l => {
+    let nom = val(l, iPdv), connu = nom && !/^HORS[ _]LISTE$/i.test(nom) ? (pdvs || {})[nom.toUpperCase()] : null;
+    if (!nom || /^HORS[ _]LISTE$/i.test(nom)) { nom = val(l, iTen); const a = val(l, iAdr); if (nom && a) nom += ' - ' + a; }
+    if (connu) nom = connu[0];
+    const zone = tdbZone(val(l, iSect) || (connu ? connu[1] : '')) || 'NON RENSEIGNÉ';
+    return l.concat([nom.toUpperCase(), val(l, iType).toUpperCase(), zone], pv.map(x => l[x[1]]));
+  });
+  // Colonnes MAGASIN / ENSEIGNE / CANAL éventuelles de l'onglet écartées : seules les valeurs calculées ici comptent
+  const ent = e.map(x => (['MAGASIN', 'ENSEIGNE', 'CANAL'].indexOf(x) >= 0 ? '_' + x : x));
+  return tdbCube(ent.concat(['MAGASIN', 'ENSEIGNE', 'CANAL'], pv.map(x => 'PRIX ' + x[0])), lig, dico, source);
 }
 
 // Additionne des cubes (dimensions réindexées par libellé)
@@ -345,4 +395,4 @@ function tdbIndicateurs(c, filtre, dico) {
   return sortie;
 }
 
-if (typeof module !== 'undefined') module.exports = { TDB_REGROUPEMENTS, tdbFormat, tdbNomActuel, tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };
+if (typeof module !== 'undefined') module.exports = { TDB_REGROUPEMENTS, tdbRayonTradi, tdbDictionnaireTradi, tdbZone, tdbCubeTradi, tdbFormat, tdbNomActuel, tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };

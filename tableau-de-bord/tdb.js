@@ -27,16 +27,30 @@ const MOIS_COURTS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 
 const MOIS_LONGS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
 const NOS_MARQUES = new Set(TDB_SIAGRO);
 // Tuiles du haut (ordre et libellés validés le 22/12/2026)
-const TUILES = [
+const TUILES_GMS = [
   { cle: 'c|KIRENE', lib: 'Présence Kirène', detail: 'Eau plate en PET (33 cl, 0,5 L, 1,5 L, 10 L, 19 L) et La Pétillante en PET' },
   { cle: 'c|PRESSEA', lib: 'Présence Présséa', detail: 'Présséa 1L, Sélection 100 % 1L, canettes 25 cl, Fresh 33 cl PET et Mini Présséa 200 ml' },
   { cle: 'r|LAIT BLANC|CANDIA', lib: 'Présence Candia · lait blanc', detail: 'Rayon lait blanc' },
   { cle: "r|LAIT AROMATISE|CANDY'UP", lib: "Présence Candy'Up · lait aromatisé", detail: 'Rayon lait aromatisé' },
   { cle: 'r|BOISSON ENERGISANTE|FAYA', lib: 'Présence Faya · boisson énergisante', detail: 'Rayon boisson énergisante' },
 ];
+// Page TRADI. (28/12/2026) : nos marques dans chaque rayon du questionnaire TRADI. - AUDIT
+const TUILES_TRADI = [
+  { cle: 'r|EAU PLATE|KIRENE', lib: 'Présence Kirène', detail: 'Eau plate : 33 cl, 0,5 L, 1,5 L et 10 L' },
+  { cle: 'm|PRESSEA', lib: 'Présence Présséa', detail: 'Présséa 1L, canette 25 cl, Fresh 33 cl PET et Mini Présséa 200 ml' },
+  { cle: 'r|LAIT BLANC|CANDIA', lib: 'Présence Candia · lait blanc', detail: 'Demi-écrémé et entier, 1 L, 500 ml et 200 ml' },
+  { cle: 'r|LAIT AROMATISE|CANDIA', lib: 'Présence Candia · lait aromatisé', detail: 'Candia Edge vanille et coco 200 ml' },
+  { cle: 'r|BOISSON ENERGISANTE|FAYA', lib: 'Présence Faya · boisson énergisante', detail: 'Faya 330 ml canette' },
+];
+// Ce qui change d'une page à l'autre : tuiles, noms des filtres, prix (GMS : prix en rayon ; TRADI. : PV à l'unité et PA au colis)
+const PAGES = {
+  gms: { nom: 'GMS', tuiles: TUILES_GMS, canal: 'Canal', enseigne: 'Enseigne', magasin: 'Magasin', tous: ['Tous', 'Toutes', 'Tous'], magasins: 'Magasins visités', tradi: false },
+  tradi: { nom: 'TRADI.', tuiles: TUILES_TRADI, canal: 'Zone', enseigne: 'Type de PDV', magasin: 'Point de vente', tous: ['Toutes', 'Tous', 'Tous'], magasins: 'PDV visités', tradi: true },
+};
 const PERIODES = [['1m', 'Dernier mois'], ['3m', '3 derniers mois'], ['6m', '6 derniers mois'], ['12m', '12 derniers mois'], ['annee', 'Année en cours'], ['perso', 'Personnalisée']];
 
 const E = {
+  page: 'gms', memo: {},
   config: null, cubes: {}, annees: new Set(), disponibles: [], dico: [], cube: null, chargement: false,
   periode: '3m', du: '', au: '', canal: '', enseigne: '', magasin: '', rayon: '', marque: '', references: [],
   tri: { col: 'dn', sens: -1 }, vues: {},
@@ -135,7 +149,7 @@ async function charger(annees) {
   E.chargement = true; etat();
   try {
     const rep = await fetch(E.config.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-      body: JSON.stringify({ action: 'tableauBord', jeton: E.config.cle, annees: [...new Set([...E.annees, ...manquantes])] }) });
+      body: JSON.stringify({ action: 'tableauBord', page: E.page, jeton: E.config.cle, annees: [...new Set([...E.annees, ...manquantes])] }) });
     const j = await rep.json();
     if (!j.ok) throw new Error(j.erreur || 'refus du serveur');
     // Chaque source remplace sa version précédente (l'onglet en cours est renvoyé à chaque appel)
@@ -194,11 +208,35 @@ function barreFiltres(du, au, chiffres) {
       champ('Du', sel({ onchange: ev => { E.du = ev.target.value; actualiser(); } }, mois.map(m => el('option', { value: m, selected: m === du }, nomMoisListe(m))))),
       champ('Au', sel({ onchange: ev => { E.au = ev.target.value; actualiser(); } }, mois.map(m => el('option', { value: m, selected: m === au }, nomMoisListe(m))))),
     ] : null,
-    champ('Canal', sel({ onchange: changer('canal', ['enseigne', 'magasin']) }, options(canaux, E.canal, 'Tous')), true),
-    champ('Enseigne', sel({ onchange: changer('enseigne', ['magasin']) }, options(enseignes, E.enseigne, 'Toutes')), true),
-    champ('Magasin', sel({ onchange: changer('magasin') }, options(magasins, E.magasin, 'Tous')), true),
-    (E.canal || E.enseigne || E.magasin) ? el('button', { class: 'lien-reinit', title: 'Tout afficher (retirer canal, enseigne et magasin)', 'aria-label': 'Tout afficher', onclick: () => { E.canal = E.enseigne = E.magasin = ''; actualiser(); } }, '✕') : null),
+    champ(PG().canal, sel({ onchange: changer('canal', ['enseigne', 'magasin']) }, options(canaux, E.canal, PG().tous[0])), true),
+    champ(PG().enseigne, sel({ onchange: changer('enseigne', ['magasin']) }, options(enseignes, E.enseigne, PG().tous[1])), true),
+    champ(PG().magasin, sel({ onchange: changer('magasin') }, options(magasins, E.magasin, PG().tous[2])), true),
+    (E.canal || E.enseigne || E.magasin) ? el('button', { class: 'lien-reinit', title: `Tout afficher (retirer ${[PG().canal, PG().enseigne, PG().magasin].join(', ').toLowerCase()})`, 'aria-label': 'Tout afficher', onclick: () => { E.canal = E.enseigne = E.magasin = ''; actualiser(); } }, '✕') : null),
     el('div', { class: 'rayons', role: 'group', 'aria-label': 'Rayon' }, rayons.map(r => el('button', { 'aria-pressed': String(r === E.rayon), onclick: () => { E.rayon = r; E.marque = ''; E.references = []; actualiser(); } }, nomRayon(r))))));
+}
+
+/* ---------- Pages GMS / TRADI. : chaque page garde ses données et ses filtres ---------- */
+const PG = () => PAGES[E.page];
+const ETAT_PAGE = ['cubes', 'annees', 'disponibles', 'dico', 'cube', 'maj', 'canal', 'enseigne', 'magasin', 'rayon', 'references'];
+function changerPage(p) {
+  if (p === E.page || !PAGES[p] || E.chargement) return;
+  E.memo[E.page] = Object.fromEntries(ETAT_PAGE.map(k => [k, E[k]]));
+  E.page = p;
+  Object.assign(E, E.memo[p] || { cubes: {}, annees: new Set(), disponibles: [], dico: [], cube: null, maj: null, canal: '', enseigne: '', magasin: '', rayon: '', references: [] });
+  try { sessionStorage.setItem('tdb-page', p); } catch (e) { /* navigation privée */ }
+  marquerOnglets();
+  if (E.cube) { etat(); actualiser(); return; }
+  document.getElementById('tdb').replaceChildren(el('p', { class: 'vide' }, `Chargement de la page ${PG().nom}…`));
+  const an = new Date().getFullYear();
+  charger([String(an - 1), String(an)]).then(actualiser).catch(err => document.getElementById('tdb').replaceChildren(el('p', { class: 'erreur' }, `Chargement impossible : ${err.message}. Vérifiez la connexion puis rechargez la page.`)));
+}
+function marquerOnglets() {
+  document.querySelectorAll('.onglets-tdb [data-page]').forEach(b => {
+    const actif = b.dataset.page === E.page;
+    b.classList.toggle('actif', actif);
+    if (actif) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+  document.title = `VEILLE TERRAIN · ${PG().nom} · Tableaux de bord`;
 }
 
 /* ---------- Données dérivées ---------- */
@@ -356,13 +394,13 @@ function actualiser() {
   const chiffre = (lib, val, delta, titre) => el('div', { class: 'chiffre', title: titre || '' }, el('div', { class: 'l1' }, el('span', { class: 'lib' }, lib), el('b', {}, val)), el('div', { class: 'delta' }, delta || '\u00a0'));
   const chiffres = el('div', { class: 'chiffres', 'aria-label': 'Volume de la période' },
     chiffre('Visites', nombre(I.visites), P.visites ? `période préc. : ${nombre(P.visites)}` : '', `${periodeTxt} · ${compTxt}`),
-    chiffre('Magasins visités', nombre(I.magasins), P.magasins ? `période préc. : ${nombre(P.magasins)}` : '', `${periodeTxt} · ${compTxt}`));
+    chiffre(PG().magasins, nombre(I.magasins), P.magasins ? `période préc. : ${nombre(P.magasins)}` : '', `${periodeTxt} · ${compTxt}`));
   const enfants = [barreFiltres(du, au, chiffres)];
   if (!I.visites) { main.replaceChildren(...enfants, el('p', { class: 'vide' }, `Aucune visite pour ces filtres (${periodeTxt}).`)); return; }
 
   // Indicateurs : présence de nos marques (Kirène et Présséa regroupées sur plusieurs rayons, voir TDB_REGROUPEMENTS)
   const tuiles = [];
-  for (const t of TUILES) {
+  for (const t of PG().tuiles) {
     const v = I.q[t.cle];
     if (!v || !v.posees) continue;
     const prev = P.q[t.cle];
@@ -441,7 +479,8 @@ function actualiser() {
   const avecPrix = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && I.q['p|' + d.l] && I.q['p|' + d.l].prix.n && visible(I.q['p|' + d.l].dn));
   const formatsP = SANS_FORMATS.has(E.rayon) ? [] : [...new Set(avecPrix.map(fmtDe).filter(Boolean))].sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
   const nosP = [...new Set(avecPrix.filter(d => NOS_MARQUES.has(d.marque)).map(d => 'm|' + d.marque))];
-  const c3 = carte(`Prix par format · ${nomRayon(E.rayon)}`, `Prix le plus relevé · ${periodeTxt} · période préc. : ${compTxt.replace(/^vs /, '')}`, { id: 'prix' });
+  const tradi = PG().tradi, paDe = ref => { const a = I.q['a|' + ref]; return a && a.prix.n ? a.prix.mode : null; };
+  const c3 = carte(`${tradi ? 'Prix de vente' : 'Prix'} par format · ${nomRayon(E.rayon)}`, `${tradi ? 'Prix de vente à l\'unité le plus relevé' : 'Prix le plus relevé'} · ${periodeTxt} · période préc. : ${compTxt.replace(/^vs /, '')}`, { id: 'prix' });
   const autresP = ordreBoutons(E.rayon, nosP, comparaisonsDe(E.rayon).filter(v => avecPrix.some(d => dansChoix(d, v, E.rayon))));
   if (formatsP.length || autresP.length) {
     E.formatsPrix = E.formatsPrix || {};
@@ -460,9 +499,12 @@ function actualiser() {
     const titre3 = c3.c.querySelector('h2').textContent + ' · ' + nomBouton(pCh);
     avecVues(c3, [
       { nom: 'Graphique', dessiner: corps => barres(corps, lignesP.slice(0, 20).map(x => ({ libelle: x.d.l, valeur: x.prix, accent: NOS_MARQUES.has(x.d.marque),
-        detail: `${nombre(x.n)} relevés${x.avant !== null ? ` · ${compTxt} : ${prixF(x.avant)} (${ecartF(x.prix, x.avant)})` : ''}` })), { titre: titre3, max: maxP, format: prixF }) },
-      { nom: 'Tableau', dessiner: corps => corps.replaceChildren(tableSimple(['Référence', '1er prix', 'Période préc.', 'Écart', 'Relevés de prix'],
-        lignesP.map(x => [x.d.l, prixF(x.prix), prixF(x.avant), ecartF(x.prix, x.avant), nombre(x.n)]))) },
+        detail: `${nombre(x.n)} relevés${tradi && paDe(x.d.l) !== null ? ` · PA colis : ${prixF(paDe(x.d.l))}` : ''}${x.avant !== null ? ` · ${compTxt} : ${prixF(x.avant)} (${ecartF(x.prix, x.avant)})` : ''}` })), { titre: titre3, max: maxP, format: prixF }) },
+      { nom: 'Tableau', dessiner: corps => corps.replaceChildren(tradi
+        ? tableSimple(['Référence', 'PV unité', 'Période préc.', 'Écart', 'PA colis', 'Relevés de PV'],
+          lignesP.map(x => [x.d.l, prixF(x.prix), prixF(x.avant), ecartF(x.prix, x.avant), prixF(paDe(x.d.l)), nombre(x.n)]))
+        : tableSimple(['Référence', '1er prix', 'Période préc.', 'Écart', 'Relevés de prix'],
+          lignesP.map(x => [x.d.l, prixF(x.prix), prixF(x.avant), ecartF(x.prix, x.avant), nombre(x.n)]))) },
     ], 'Graphique');
   } else c3.corps.append(el('p', { class: 'vide' }, 'Aucun prix relevé dans ce rayon.'));
   grille.append(c3.c);
@@ -472,7 +514,7 @@ function actualiser() {
   const refsTous = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon).map(d => {
     const q = I.q['p|' + d.l], p = P.q['p|' + d.l];
     if (!q || !q.posees || !visible(q.dn)) return null;
-    return { d, ref: d.l, marque: d.marque, dn: q.dn, evol: p && p.posees ? ecartPts(q.dn, p.dn) : null, prix1: q.prix.mode, prixMed: q.prix.med, fourchette: q.prix.p10, f2: q.prix.p90, n: q.prix.n, lin: q.lineaire, q };
+    return { d, ref: d.l, marque: d.marque, dn: q.dn, evol: p && p.posees ? ecartPts(q.dn, p.dn) : null, prix1: q.prix.mode, pa: paDe(d.l), prixMed: q.prix.med, fourchette: q.prix.p10, f2: q.prix.p90, n: q.prix.n, lin: q.lineaire, q };
   }).filter(Boolean);
   // Filtre du tableau (demande du 24/12/2026) : Tous, un format, ou une de nos marques (ex. Kirène)
   const formatsR = SANS_FORMATS.has(E.rayon) ? [] : [...new Set(refsTous.map(r => fmtDe(r.d)).filter(Boolean))].sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
@@ -484,12 +526,15 @@ function actualiser() {
   const refs = refsTous.filter(r => !fR || dansChoix(r.d, fR, E.rayon));
   const col = E.tri.col;
   refs.sort((a, b) => ((a[col] ?? -1) < (b[col] ?? -1) ? -1 : (a[col] ?? -1) > (b[col] ?? -1) ? 1 : 0) * E.tri.sens || a.ref.localeCompare(b.ref));
-  const c4 = carte(`Références · ${nomRayon(E.rayon)}`, `${periodeTxt} · DN = part des visites où la référence est présente · 1er prix = prix le plus relevé · linéaire = part des facings du segment`, { large: true, id: 'references' });
+  const c4 = carte(`Références · ${nomRayon(E.rayon)}`, tradi ? `${periodeTxt} · DN = part des visites où la référence est présente · PV = prix de vente à l'unité le plus relevé · PA = prix d'achat du colis le plus relevé`
+    : `${periodeTxt} · DN = part des visites où la référence est présente · 1er prix = prix le plus relevé · linéaire = part des facings du segment`, { large: true, id: 'references' });
   c4.corps.append(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Filtrer les références' }, ['', ...formatsR, ...nosR].map(f =>
     el('button', { class: 'basculer' + (/^[mv]\|/.test(f) ? ' nos' : ''), 'aria-pressed': String(f === fR), onclick: () => { E.filtreRefs[E.rayon] = f; actualiser(); } },
       f === '' ? 'Tous' : nomChoix(f, E.rayon)))));
-  const colonnes = [['ref', 'Référence'], ['marque', 'Marque'], ['dn', 'DN'], ['evol', compTxt], ['prix1', '1er prix'], ['fourchette', 'Fourchette habituelle'], ['lin', 'Linéaire'], ['n', 'Relevés de prix']];
-  const fmt = { ref: v => v, marque: v => nomMarque(v, E.rayon), dn: pct, evol: fleche, prix1: prixF, prixMed: prixF, fourchette: (v, r) => (v === null ? '–' : v === r.f2 ? prixF(v) : `${Math.round(v).toLocaleString('fr-FR')} – ${prixF(r.f2)}`), lin: pct, n: nombre };
+  // TRADI. : pas de facings (pas de linéaire) ; PV unité et PA colis
+  const colonnes = tradi ? [['ref', 'Référence'], ['marque', 'Marque'], ['dn', 'DN'], ['evol', compTxt], ['prix1', 'PV unité'], ['fourchette', 'Fourchette PV'], ['pa', 'PA colis'], ['n', 'Relevés de PV']]
+    : [['ref', 'Référence'], ['marque', 'Marque'], ['dn', 'DN'], ['evol', compTxt], ['prix1', '1er prix'], ['fourchette', 'Fourchette habituelle'], ['lin', 'Linéaire'], ['n', 'Relevés de prix']];
+  const fmt = { ref: v => v, marque: v => nomMarque(v, E.rayon), dn: pct, evol: fleche, prix1: prixF, pa: prixF, prixMed: prixF, fourchette: (v, r) => (v === null ? '–' : v === r.f2 ? prixF(v) : `${Math.round(v).toLocaleString('fr-FR')} – ${prixF(r.f2)}`), lin: pct, n: nombre };
   c4.corps.append(el('div', { class: 'tableau-wrap' }, el('table', {},
     el('thead', {}, el('tr', {}, colonnes.map(([k, t], i) => el('th', { class: i < 2 ? 'g' : null, 'aria-sort': col === k ? (E.tri.sens < 0 ? 'descending' : 'ascending') : null,
       onclick: () => { E.tri = { col: k, sens: col === k ? -E.tri.sens : (i < 2 ? 1 : -1) }; actualiser(); } }, t)))),
@@ -499,7 +544,9 @@ function actualiser() {
       onkeydown: ev => { if (ev.key === 'Enter') ev.currentTarget.click(); } },
       colonnes.map(([k], i) => el('td', { class: i < 2 ? 'g' : null }, i === 0 && ch ? el('i', { class: 'pastille', style: `background:${ch.couleur}` }) : null, fmt[k](r[k], r)))); })))));
   if (!refs.length) c4.corps.querySelector('.tableau-wrap').replaceWith(el('p', { class: 'vide' }, 'Aucune référence relevée.'));
-  c4.corps.append(el('p', { class: 'note' }, 'Cliquez une ou plusieurs références (5 au plus) pour les comparer sur 12 mois ; un second clic retire la référence. Fourchette habituelle = 80 % des prix relevés (les 10 % les plus bas et les plus hauts, souvent des erreurs de saisie, sont écartés). Prix au-dessus de 17 F seulement ; parts de linéaire supérieures à 100 % écartées.'));
+  c4.corps.append(el('p', { class: 'note' }, tradi
+    ? 'Cliquez une ou plusieurs références (5 au plus) pour les comparer sur 12 mois ; un second clic retire la référence. Fourchette PV = 80 % des prix de vente relevés (les 10 % les plus bas et les plus hauts, souvent des erreurs de saisie, sont écartés). Prix au-dessus de 17 F seulement.'
+    : 'Cliquez une ou plusieurs références (5 au plus) pour les comparer sur 12 mois ; un second clic retire la référence. Fourchette habituelle = 80 % des prix relevés (les 10 % les plus bas et les plus hauts, souvent des erreurs de saisie, sont écartés). Prix au-dessus de 17 F seulement ; parts de linéaire supérieures à 100 % écartées.'));
   enfants.push(el('div', { class: 'grille' }, c4.c));
 
   // 5. Comparaison des références choisies : DN et 1er prix par mois (deux graphiques, jamais deux axes)
@@ -513,7 +560,7 @@ function actualiser() {
     const cd = carte(`${nom} · DN par mois`, `12 derniers mois jusqu'à ${nomMoisLong(au)}${seul ? '' : ` · ${ch.length} références`}`, { id: 'detail-dn' });
     avecBascule(cd, corps => courbes(corps, mois12, sDn, { titre: cd.c.querySelector('h2').textContent }),
       () => tableSimple(['Mois', ...sDn.map(x => x.nom)], mois12.map((m, i) => [nomMoisLong(m), ...sDn.map(x => pct(x.valeurs[i]))])));
-    const cp = carte(`${nom} · 1er prix par mois`, 'Prix le plus relevé chaque mois', { id: 'detail-prix' });
+    const cp = carte(`${nom} · ${tradi ? 'PV unité' : '1er prix'} par mois`, tradi ? 'Prix de vente à l\'unité le plus relevé chaque mois' : 'Prix le plus relevé chaque mois', { id: 'detail-prix' });
     avecBascule(cp, corps => courbes(corps, mois12, sPrix, { titre: cp.c.querySelector('h2').textContent, format: prixF, max: null }),
       () => tableSimple(['Mois', ...sPrix.map(x => x.nom)], mois12.map((m, i) => [nomMoisLong(m), ...sPrix.map(x => prixF(x.valeurs[i]))])));
     const effacer = el('button', { class: 'basculer', onclick: () => { E.references = []; actualiser(); } }, 'Effacer la sélection');
@@ -521,7 +568,7 @@ function actualiser() {
     g2.append(cd.c, cp.c);
     enfants.push(g2);
   }
-  const sources = Object.keys(E.cubes).map(s => s.replace(/^GMS - AUDIT - archive /, 'archive ')).sort().join(', ');
+  const sources = Object.keys(E.cubes).map(s => s.replace(/^GMS - AUDIT - archive /, 'archive ').replace(/ TRADI\./, '')).sort().join(', ');
   enfants.push(el('p', { class: 'note' }, `Sources : ${sources}.`));
   main.replaceChildren(...enfants);
   E.aDessiner.forEach(f => f());
@@ -531,8 +578,11 @@ function actualiser() {
 /* ---------- Démarrage ---------- */
 let attente = null;
 window.addEventListener('resize', () => { clearTimeout(attente); attente = setTimeout(() => { if (E.cube) actualiser(); }, 200); });
+document.querySelectorAll('.onglets-tdb [data-page]').forEach(b => b.addEventListener('click', () => changerPage(b.dataset.page)));
 async function demarrer() {
   E.config = lireConfig();
+  try { const p = sessionStorage.getItem('tdb-page'); if (PAGES[p]) E.page = p; } catch (e) { /* navigation privée */ }
+  marquerOnglets();
   if (!E.config || !E.config.url || !E.config.cle) { ecranConnexion(); return; }
   const an = new Date().getFullYear();
   try { await charger([String(an - 1), String(an)]); }
