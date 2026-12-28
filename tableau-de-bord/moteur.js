@@ -15,7 +15,7 @@
    - 1er prix = prix le plus fréquent (> 17 F), le plus bas en cas d'égalité ; prix moyen sur les mêmes relevés ;
    - part de linéaire = somme par visite de round(facing / facing total du segment, 2) ÷ visites où le segment a des
      facings ; parts supérieures à 100 % écartées (saisies aberrantes). */
-const TDB_VERSION = 15;
+const TDB_VERSION = 16;
 const TDB_PRIX_MIN = 17;
 
 // Marques commerciales : nom du groupe Kobo sans le format ; regroupements validés à la main ici
@@ -47,7 +47,8 @@ const TDB_FORMATS_RAYON = { 'EAU PLATE': { '75 cl verre': '1,5 L', '1 L': '1,5 L
 // Tranches par rayon [min ml, max ml, format affiché] (demandes du 24/12/2026) : eau gazeuse, 75 cl et plus = 1,5 L ;
 // boissons aux fruits PET, moins de 500 ml = « 330ML »
 const TDB_FORMATS_SEUIL = { 'EAU GAZEUSE': [[750, Infinity, '1,5 L']], 'BOISSON AUX FRUITS PET + SACHET': [[0, 499, '330ML']],
-  'JUS CANETTE': [[0, 100000, 'Canette']] };   // jus canette : tous les formats dans « Canette » (28/12/2026)
+  'JUS CANETTE': [[0, 100000, 'Canette']],
+  'LAIT BLANC': [[0, 309, '20 cl']] };   // lait blanc : moins de 31 cl = « 20 cl » (28/12/2026)   // jus canette : tous les formats dans « Canette » (28/12/2026)
 function tdbFormat(libelle, rayon) {
   const s = String(libelle || '').toUpperCase(), m = s.match(/(\d+(?:[,.]\d+)?)\s?(ML|CL|L)\b/);
   if (!m) return null;

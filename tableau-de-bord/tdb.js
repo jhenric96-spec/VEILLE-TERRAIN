@@ -79,9 +79,10 @@ const nomMarque = (m, rayon) => (rayon === 'JUS NECTAR' && m === 'PRESSEA' ? 'Pr
 const NOMS_RAYONS = { 'JUS NECTAR': 'Jus 1L', 'BOISSON AUX FRUITS PET + SACHET': 'Boisson Aux Fruits PET' };
 // Boutons de comparaison par rayon (cartes Présence par formats et Prix par format, demande du 24/12/2026)
 const COMPARAISONS = { 'JUS NECTAR': [{ cle: 'v|PRESSEA|CASAMANCAISE LE JUS', lib: 'Présséa 1L vs Casa. Jus 1L' }],
-  'JUS PETITS FORMATS': [{ cle: 'v|*', lib: 'Mini vs Concurrents' }] };   // v|* = toutes les marques du rayon (28/12/2026)
-// Rayons sans boutons de format : seulement les comparaisons puis nos marques (jus petits formats : Mini vs Concurrents, Présséa)
-const SANS_FORMATS = new Set(['JUS PETITS FORMATS']);
+  // v|* = toutes les références du rayon, bouton « Tous » (28/12/2026)
+  'JUS PETITS FORMATS': [{ cle: 'v|*', lib: 'Tous' }], 'JUS CANETTE': [{ cle: 'v|*', lib: 'Tous' }], 'LAIT AROMATISE': [{ cle: 'v|*', lib: 'Tous' }] };
+// Rayons sans boutons de format : « Tous » puis nos marques (jus petits formats, jus canette, lait aromatisé)
+const SANS_FORMATS = new Set(['JUS PETITS FORMATS', 'JUS CANETTE', 'LAIT AROMATISE']);
 const ordreBoutons = (rayon, nos, vs) => (SANS_FORMATS.has(rayon) ? [...vs, ...nos] : [...nos, ...vs]);
 const comparaisonsDe = rayon => (COMPARAISONS[rayon] || []).map(x => x.cle);
 const nomChoix = (x, rayon) => (x.startsWith('v|') ? (COMPARAISONS[rayon] || []).find(c => c.cle === x).lib : x.startsWith('m|') ? nomMarque(x.slice(2), rayon) : x);
