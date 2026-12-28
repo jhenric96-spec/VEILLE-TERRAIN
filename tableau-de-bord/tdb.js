@@ -78,11 +78,15 @@ const nomMarque = (m, rayon) => (rayon === 'JUS NECTAR' && m === 'PRESSEA' ? 'Pr
 // Libellés affichés des rayons (demande du 24/12/2026) ; les clés des données ne changent pas
 const NOMS_RAYONS = { 'JUS NECTAR': 'Jus 1L', 'BOISSON AUX FRUITS PET + SACHET': 'Boisson Aux Fruits PET' };
 // Boutons de comparaison par rayon (cartes Présence par formats et Prix par format, demande du 24/12/2026)
-const COMPARAISONS = { 'JUS NECTAR': [{ cle: 'v|PRESSEA|CASAMANCAISE LE JUS', lib: 'Présséa 1L vs Casa. Jus 1L' }] };
+const COMPARAISONS = { 'JUS NECTAR': [{ cle: 'v|PRESSEA|CASAMANCAISE LE JUS', lib: 'Présséa 1L vs Casa. Jus 1L' }],
+  'JUS PETITS FORMATS': [{ cle: 'v|*', lib: 'Mini vs Concurrents' }] };   // v|* = toutes les marques du rayon (28/12/2026)
+// Rayons sans boutons de format : seulement les comparaisons puis nos marques (jus petits formats : Mini vs Concurrents, Présséa)
+const SANS_FORMATS = new Set(['JUS PETITS FORMATS']);
+const ordreBoutons = (rayon, nos, vs) => (SANS_FORMATS.has(rayon) ? [...vs, ...nos] : [...nos, ...vs]);
 const comparaisonsDe = rayon => (COMPARAISONS[rayon] || []).map(x => x.cle);
 const nomChoix = (x, rayon) => (x.startsWith('v|') ? (COMPARAISONS[rayon] || []).find(c => c.cle === x).lib : x.startsWith('m|') ? nomMarque(x.slice(2), rayon) : x);
 // Une référence correspond-elle au bouton choisi (format, une de nos marques « m|… » ou comparaison « v|… ») ?
-const dansChoix = (d, x, rayon) => (x.startsWith('m|') ? d.marque === x.slice(2) : x.startsWith('v|') ? x.split('|').slice(1).includes(d.marque)
+const dansChoix = (d, x, rayon) => (x === 'v|*' ? true : x.startsWith('m|') ? d.marque === x.slice(2) : x.startsWith('v|') ? x.split('|').slice(1).includes(d.marque)
   : (tdbFormat(d.l, rayon) || tdbFormat(d.groupe, rayon) || {}).cle === x);
 const nomRayon = r => NOMS_RAYONS[r] || casse(r).replace(/\bPet\b/, 'PET');
 
@@ -404,21 +408,20 @@ function actualiser() {
     const p = k.split('|');
     if (p[0] === 'f' && p[1] === E.rayon && v.posees > 0 && visible(v.dn)) (parFormat[p[2]] = parFormat[p[2]] || []).push({ marque: p[3], dn: v.dn, v });
   }
-  const formats = Object.keys(parFormat).sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
+  const formats = SANS_FORMATS.has(E.rayon) ? [] : Object.keys(parFormat).sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
+  const nosM = marques.filter(x => NOS_MARQUES.has(x.marque)).map(x => 'm|' + x.marque), autresM = ordreBoutons(E.rayon, nosM, comparaisonsDe(E.rayon));
   const Pf = k => (P.q[k] && P.q[k].posees ? P.q[k].dn : undefined);
   const c2 = carte(`Présence par formats · ${nomRayon(E.rayon)}`, `Part des visites où la référence est vue · ${periodeTxt}`, { id: 'formats' });
-  if (formats.length) {
+  if (formats.length || autresM.length) {
     E.formats = E.formats || {};
     // Par défaut : le format le plus vu du rayon
     // Boutons « nos marques » du rayon (ex. Kirène en eau plate) : toutes nos références du rayon
-    const nosM = marques.filter(x => NOS_MARQUES.has(x.marque)).map(x => 'm|' + x.marque);
-    const vsM = comparaisonsDe(E.rayon);
-    if (![...formats, ...nosM, ...vsM].includes(E.formats[E.rayon])) E.formats[E.rayon] = formats.slice().sort((a, b) => parFormat[b].reduce((s, x) => s + x.v.oui, 0) - parFormat[a].reduce((s, x) => s + x.v.oui, 0))[0];
+    if (![...formats, ...autresM].includes(E.formats[E.rayon])) E.formats[E.rayon] = formats.slice().sort((a, b) => parFormat[b].reduce((s, x) => s + x.v.oui, 0) - parFormat[a].reduce((s, x) => s + x.v.oui, 0))[0] || autresM[0];
     const fCh = E.formats[E.rayon];
     const refsDe = f => E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && (tdbFormat(d.l, E.rayon) || tdbFormat(d.groupe, E.rayon) || {}).cle === f).map(d => d.l);
     c2.corps.before(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Format' }, formats.map(f =>
       el('button', { class: 'basculer', 'aria-pressed': String(f === fCh), title: refsDe(f).join(' · '), onclick: () => { E.formats[E.rayon] = f; actualiser(); } }, f)),
-      [...nosM, ...vsM].map(m => el('button', { class: 'basculer nos', 'aria-pressed': String(m === fCh), onclick: () => { E.formats[E.rayon] = m; actualiser(); } }, nomChoix(m, E.rayon)))));
+      autresM.map(m => el('button', { class: 'basculer nos', 'aria-pressed': String(m === fCh), onclick: () => { E.formats[E.rayon] = m; actualiser(); } }, nomChoix(m, E.rayon)))));
     // Barres = références (marque + format), de la plus présente à la moins présente (demande du 23/12/2026) :
     // bouton format = toutes les références de ce format ; bouton Kirène = nos références du rayon
     const refsC = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && I.q['p|' + d.l] && visible(I.q['p|' + d.l].dn) && dansChoix(d, fCh, E.rayon))
@@ -435,16 +438,16 @@ function actualiser() {
   // 3. 1er prix par format (et nos références) : graphique, et tableau vs période précédente (demande du 23/12/2026)
   const fmtDe = d => (tdbFormat(d.l, E.rayon) || tdbFormat(d.groupe, E.rayon) || {}).cle;
   const avecPrix = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon && I.q['p|' + d.l] && I.q['p|' + d.l].prix.n && visible(I.q['p|' + d.l].dn));
-  const formatsP = [...new Set(avecPrix.map(fmtDe).filter(Boolean))].sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
+  const formatsP = SANS_FORMATS.has(E.rayon) ? [] : [...new Set(avecPrix.map(fmtDe).filter(Boolean))].sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
   const nosP = [...new Set(avecPrix.filter(d => NOS_MARQUES.has(d.marque)).map(d => 'm|' + d.marque))];
   const c3 = carte(`Prix par format · ${nomRayon(E.rayon)}`, `Prix le plus relevé · ${periodeTxt} · période préc. : ${compTxt.replace(/^vs /, '')}`, { id: 'prix' });
-  if (formatsP.length || nosP.length) {
+  const autresP = ordreBoutons(E.rayon, nosP, comparaisonsDe(E.rayon).filter(v => avecPrix.some(d => dansChoix(d, v, E.rayon))));
+  if (formatsP.length || autresP.length) {
     E.formatsPrix = E.formatsPrix || {};
-    const vsP = comparaisonsDe(E.rayon).filter(v => avecPrix.some(d => dansChoix(d, v, E.rayon)));
-    if (![...formatsP, ...nosP, ...vsP].includes(E.formatsPrix[E.rayon])) E.formatsPrix[E.rayon] = formatsP.includes((E.formats || {})[E.rayon]) ? E.formats[E.rayon] : (formatsP[0] || nosP[0]);
+    if (![...formatsP, ...autresP].includes(E.formatsPrix[E.rayon])) E.formatsPrix[E.rayon] = [...formatsP, ...autresP].includes((E.formats || {})[E.rayon]) ? E.formats[E.rayon] : (formatsP[0] || autresP[0]);
     const pCh = E.formatsPrix[E.rayon];
     const nomBouton = x => nomChoix(x, E.rayon);
-    c3.corps.before(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Format' }, [...formatsP, ...nosP, ...vsP].map(f =>
+    c3.corps.before(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Format' }, [...formatsP, ...autresP].map(f =>
       el('button', { class: 'basculer' + (/^[mv]\|/.test(f) ? ' nos' : ''), 'aria-pressed': String(f === pCh), onclick: () => { E.formatsPrix[E.rayon] = f; actualiser(); } }, nomBouton(f)))));
     // Toujours du prix le moins élevé au plus élevé (demande du 24/12/2026)
     const lignesP = avecPrix.filter(d => dansChoix(d, pCh, E.rayon)).map(d => {
@@ -471,9 +474,9 @@ function actualiser() {
     return { d, ref: d.l, marque: d.marque, dn: q.dn, evol: p && p.posees ? ecartPts(q.dn, p.dn) : null, prix1: q.prix.mode, prixMed: q.prix.med, fourchette: q.prix.p10, f2: q.prix.p90, n: q.prix.n, lin: q.lineaire, q };
   }).filter(Boolean);
   // Filtre du tableau (demande du 24/12/2026) : Tous, un format, ou une de nos marques (ex. Kirène)
-  const formatsR = [...new Set(refsTous.map(r => fmtDe(r.d)).filter(Boolean))].sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
+  const formatsR = SANS_FORMATS.has(E.rayon) ? [] : [...new Set(refsTous.map(r => fmtDe(r.d)).filter(Boolean))].sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
   const nosR = [...new Set(refsTous.filter(r => NOS_MARQUES.has(r.marque)).map(r => 'm|' + r.marque))]
-    .concat(comparaisonsDe(E.rayon).filter(v => refsTous.some(r => dansChoix(r.d, v, E.rayon))));
+    .concat(comparaisonsDe(E.rayon).filter(v => v !== 'v|*' && refsTous.some(r => dansChoix(r.d, v, E.rayon))));
   E.filtreRefs = E.filtreRefs || {};
   if (!['', ...formatsR, ...nosR].includes(E.filtreRefs[E.rayon])) E.filtreRefs[E.rayon] = '';
   const fR = E.filtreRefs[E.rayon];
