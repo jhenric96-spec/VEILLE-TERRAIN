@@ -243,7 +243,7 @@ function tdbRayonTradi(rayon, produit) {
    « Produits TRADI », si elle est remplie, passe avant. 33 cl et 0,5 L = 12 (eau, jus PET 33 cl), hors boissons énergisantes. */
 const TDB_COLIS_TRADI = [[/CANETTE/, 24], [/^JET VANILLE/, 30], [/EDGE/, 24], [/^MINI PRESSEA|^CASAMANCAISE LE JUS 200ML/, 24],
   [/^FADA/, 28], [/^X PLUS/, 16], [/^TAMPICO 150ML/, 30], [/^BRIDEL ENTIER 500ML/, 12], [/^BRIDEL DEMI ECREME 500ML/, 24],
-  [/^CANDIA .*\b500ML\b/, 12], [/^BRIDEL .*\b250ML\b/, 24],   // 28/12/2026
+  [/^CANDIA .*\b500ML\b/, 12], [/^CANDIA .*\b200ML\b/, 24], [/^BRIDEL .*\b250ML\b/, 24],   // 28/12/2026
   [/^CANDIA .*\b1L\b/, 12], [/^PRESSEA 1L\b/, 12], [/^CASAMANCAISE LE JUS 1L\b/, 6], [/\b10L\b/, 1], [/\b1,5L\b/, 6]];
 function tdbColisTradi(l, rayon) {
   const s = String(l || '').toUpperCase(), r = TDB_COLIS_TRADI.find(x => x[0].test(s));
