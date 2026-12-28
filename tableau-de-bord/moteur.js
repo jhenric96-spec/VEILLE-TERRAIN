@@ -238,14 +238,27 @@ function tdbRayonTradi(rayon, produit) {
   if (r === 'LAIT') return /EDGE|VANILLE|COCO|FRAISE|CHOCO|AROM/.test(s) ? 'LAIT AROMATISE' : 'LAIT BLANC';
   return r;
 }
-// produits = lignes de l'onglet « Produits TRADI » ({ rayon, marque, produit })
+/* Unités par colis (demande du 28/12/2026) : le PA est relevé au colis, la marge du détaillant se calcule à l'unité
+   (marge = PV unité - PA colis / unités). Règles dans l'ordre ; la colonne « UNITES PAR COLIS » de l'onglet
+   « Produits TRADI », si elle est remplie, passe avant. 33 cl et 0,5 L = 12 (eau, jus PET 33 cl), hors boissons énergisantes. */
+const TDB_COLIS_TRADI = [[/CANETTE/, 24], [/^JET VANILLE/, 30], [/EDGE/, 24], [/^MINI PRESSEA|^CASAMANCAISE LE JUS 200ML/, 24],
+  [/^FADA/, 28], [/^X PLUS/, 16], [/^TAMPICO 150ML/, 30], [/^BRIDEL ENTIER 500ML/, 12], [/^BRIDEL DEMI ECREME 500ML/, 24],
+  [/^CANDIA .*\b1L\b/, 12], [/^PRESSEA 1L\b/, 12], [/^CASAMANCAISE LE JUS 1L\b/, 6], [/\b10L\b/, 1], [/\b1,5L\b/, 6]];
+function tdbColisTradi(l, rayon) {
+  const s = String(l || '').toUpperCase(), r = TDB_COLIS_TRADI.find(x => x[0].test(s));
+  if (r) return r[1];
+  if (rayon !== 'BOISSON ENERGISANTE' && rayon !== 'LAIT BLANC' && /\b(30|33|35)CL\b|\b330ML\b|\b0,5L\b/.test(s)) return 12;
+  return null;
+}
+// produits = lignes de l'onglet « Produits TRADI » ({ rayon, marque, produit, colis })
 function tdbDictionnaireTradi(produits) {
   const dico = [], vus = {};
   (produits || []).forEach(p => {
     const l = String(p.produit || '').toUpperCase().replace(/\s+/g, ' ').trim();
     if (!l || vus[l]) return;
     vus[l] = 1;
-    dico.push({ l, type: 'produit', rayon: tdbRayonTradi(p.rayon, l), groupe: '', marque: tdbMarque(p.marque || l), total: '' });
+    const rayon = tdbRayonTradi(p.rayon, l);
+    dico.push({ l, type: 'produit', rayon, groupe: '', marque: tdbMarque(p.marque || l), total: '', colis: Number(p.colis) > 0 ? Number(p.colis) : tdbColisTradi(l, rayon) });
   });
   return dico;
 }
@@ -395,4 +408,4 @@ function tdbIndicateurs(c, filtre, dico) {
   return sortie;
 }
 
-if (typeof module !== 'undefined') module.exports = { TDB_REGROUPEMENTS, tdbRayonTradi, tdbDictionnaireTradi, tdbZone, tdbCubeTradi, tdbFormat, tdbNomActuel, tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };
+if (typeof module !== 'undefined') module.exports = { TDB_REGROUPEMENTS, tdbColisTradi, tdbRayonTradi, tdbDictionnaireTradi, tdbZone, tdbCubeTradi, tdbFormat, tdbNomActuel, tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };

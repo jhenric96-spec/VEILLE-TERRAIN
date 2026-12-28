@@ -81,6 +81,13 @@ const prixF = v => (v === null || v === undefined ? '–' : `${Math.round(v).toL
 const nombre = v => Number(v || 0).toLocaleString('fr-FR');
 const ecartPts = (a, b) => (a === null || a === undefined || b === null || b === undefined ? null : Math.round((a - b) * 10) / 10);
 const fleche = d => (d === null ? '' : d > 0 ? `▲ +${String(d).replace('.', ',')} pt` : d < 0 ? `▼ ${String(d).replace('.', ',')} pt` : '= stable');
+// Marge du détaillant (TRADI., demande du 28/12/2026) : PV unité − PA colis ÷ unités du colis ; taux = marge ÷ prix d'achat unitaire
+function marge(pv, pa, colis) {
+  if (pv === null || pv === undefined || pa === null || pa === undefined || !colis) return null;
+  const pau = pa / colis, m = pv - pau;
+  return { pv, pa, colis, pau, m, taux: pau ? m / pau * 100 : null };
+}
+const tauxF = v => (v === null || v === undefined ? '–' : `${Math.round(v)} %`);
 const nomMois = m => { const [a, n] = m.split('-'); return `${MOIS_COURTS[Number(n) - 1]} ${a.slice(2)}`; };
 const nomMoisListe = m => { const [a, n] = m.split('-'); return `${MOIS_COURTS[Number(n) - 1]} ${a}`; }; // listes Du / Au : place comptée
 const nomMoisLong = m => { const [a, n] = m.split('-'); return `${MOIS_LONGS[Number(n) - 1]} ${a}`; };
@@ -480,7 +487,9 @@ function actualiser() {
   const formatsP = SANS_FORMATS.has(E.rayon) ? [] : [...new Set(avecPrix.map(fmtDe).filter(Boolean))].sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
   const nosP = [...new Set(avecPrix.filter(d => NOS_MARQUES.has(d.marque)).map(d => 'm|' + d.marque))];
   const tradi = PG().tradi, paDe = ref => { const a = I.q['a|' + ref]; return a && a.prix.n ? a.prix.mode : null; };
-  const c3 = carte(`${tradi ? 'Prix de vente' : 'Prix'} par format · ${nomRayon(E.rayon)}`, `${tradi ? 'Prix de vente à l\'unité le plus relevé' : 'Prix le plus relevé'} · ${periodeTxt} · période préc. : ${compTxt.replace(/^vs /, '')}`, { id: 'prix' });
+  // Marge d'une référence sur une période (prix les plus relevés : PV unité et PA colis)
+  const margeDe = (d, X) => { const q = X.q['p|' + d.l], a = X.q['a|' + d.l]; return marge(q && q.prix.n ? q.prix.mode : null, a && a.prix.n ? a.prix.mode : null, d.colis); };
+  const c3 = carte(`${tradi ? 'Prix et marge détaillant' : 'Prix'} par format · ${nomRayon(E.rayon)}`, `${tradi ? 'Marge par unité = PV unité − PA colis ÷ unités du colis (prix les plus relevés)' : 'Prix le plus relevé'} · ${periodeTxt} · période préc. : ${compTxt.replace(/^vs /, '')}`, { id: 'prix' });
   const autresP = ordreBoutons(E.rayon, nosP, comparaisonsDe(E.rayon).filter(v => avecPrix.some(d => dansChoix(d, v, E.rayon))));
   if (formatsP.length || autresP.length) {
     E.formatsPrix = E.formatsPrix || {};
@@ -492,20 +501,32 @@ function actualiser() {
     // Toujours du prix le moins élevé au plus élevé (demande du 24/12/2026)
     const lignesP = avecPrix.filter(d => dansChoix(d, pCh, E.rayon)).map(d => {
       const q = I.q['p|' + d.l], pq = P.q['p|' + d.l], avant = pq && pq.prix.n ? pq.prix.mode : null;
-      return { d, prix: q.prix.mode, avant, n: q.prix.n };
+      return { d, prix: q.prix.mode, avant, n: q.prix.n, mg: tradi ? margeDe(d, I) : null, mgAvant: tradi ? margeDe(d, P) : null };
     }).sort((x, y) => (x.prix - y.prix) || x.d.l.localeCompare(y.d.l));
     const ecartF = (a, b) => (b === null ? '–' : a === b ? '=' : `${a > b ? '+' : '−'}${Math.abs(a - b).toLocaleString('fr-FR')} F`);
     const maxP = Math.max(...lignesP.map(x => x.prix)) * 1.08;
     const titre3 = c3.c.querySelector('h2').textContent + ' · ' + nomBouton(pCh);
+    // TRADI. : la marge du détaillant d'abord (de la plus forte à la plus faible), puis le prix de vente
+    const lignesM = lignesP.filter(x => x.mg).sort((x, y) => y.mg.m - x.mg.m || x.d.l.localeCompare(y.d.l));
+    const sansColis = lignesP.filter(x => !x.d.colis).map(x => x.d.l);
+    const vueMarge = { nom: 'Marge', dessiner: corps => {
+      if (lignesM.length) barres(corps, lignesM.slice(0, 20).map(x => ({ libelle: x.d.l, valeur: x.mg.m, accent: NOS_MARQUES.has(x.d.marque),
+        detail: `acheté ${prixF(x.mg.pa)} le colis de ${x.mg.colis} = ${prixF(x.mg.pau)} l'unité · vendu ${prixF(x.mg.pv)} · taux de marge ${tauxF(x.mg.taux)}${x.mgAvant ? ` · ${compTxt} : ${prixF(x.mgAvant.m)}` : ''}` })),
+        { titre: `Marge détaillant · ${nomRayon(E.rayon)} · ${nomBouton(pCh)}`, max: Math.max(1, ...lignesM.map(x => x.mg.m)) * 1.08, format: prixF });
+      else corps.replaceChildren(el('p', { class: 'vide' }, 'Marge non calculable : prix d\'achat ou unités par colis manquants.'));
+      if (sansColis.length) corps.append(el('p', { class: 'note' }, `Unités par colis inconnues (marge non calculée) : ${sansColis.join(', ')}.`));
+    } };
+    const ecartM = (a, b) => (!a || !b ? '–' : ecartF(Math.round(a.m), Math.round(b.m)));
     avecVues(c3, [
-      { nom: 'Graphique', dessiner: corps => barres(corps, lignesP.slice(0, 20).map(x => ({ libelle: x.d.l, valeur: x.prix, accent: NOS_MARQUES.has(x.d.marque),
+      ...(tradi ? [vueMarge] : []),
+      { nom: tradi ? 'Prix de vente' : 'Graphique', dessiner: corps => barres(corps, lignesP.slice(0, 20).map(x => ({ libelle: x.d.l, valeur: x.prix, accent: NOS_MARQUES.has(x.d.marque),
         detail: `${nombre(x.n)} relevés${tradi && paDe(x.d.l) !== null ? ` · PA colis : ${prixF(paDe(x.d.l))}` : ''}${x.avant !== null ? ` · ${compTxt} : ${prixF(x.avant)} (${ecartF(x.prix, x.avant)})` : ''}` })), { titre: titre3, max: maxP, format: prixF }) },
       { nom: 'Tableau', dessiner: corps => corps.replaceChildren(tradi
-        ? tableSimple(['Référence', 'PV unité', 'Période préc.', 'Écart', 'PA colis', 'Relevés de PV'],
-          lignesP.map(x => [x.d.l, prixF(x.prix), prixF(x.avant), ecartF(x.prix, x.avant), prixF(paDe(x.d.l)), nombre(x.n)]))
+        ? tableSimple(['Référence', 'PV unité', 'PA colis', 'Unités', 'PA unité', 'Marge / unité', 'Taux de marge', `Marge ${compTxt}`, 'Relevés de PV'],
+          lignesP.map(x => [x.d.l, prixF(x.prix), prixF(paDe(x.d.l)), x.d.colis || '–', x.mg ? prixF(x.mg.pau) : '–', x.mg ? prixF(x.mg.m) : '–', tauxF(x.mg && x.mg.taux), ecartM(x.mg, x.mgAvant), nombre(x.n)]))
         : tableSimple(['Référence', '1er prix', 'Période préc.', 'Écart', 'Relevés de prix'],
           lignesP.map(x => [x.d.l, prixF(x.prix), prixF(x.avant), ecartF(x.prix, x.avant), nombre(x.n)]))) },
-    ], 'Graphique');
+    ], tradi ? 'Marge' : 'Graphique');
   } else c3.corps.append(el('p', { class: 'vide' }, 'Aucun prix relevé dans ce rayon.'));
   grille.append(c3.c);
   enfants.push(grille);
@@ -514,7 +535,7 @@ function actualiser() {
   const refsTous = E.dico.filter(d => d.type === 'produit' && d.rayon === E.rayon).map(d => {
     const q = I.q['p|' + d.l], p = P.q['p|' + d.l];
     if (!q || !q.posees || !visible(q.dn)) return null;
-    return { d, ref: d.l, marque: d.marque, dn: q.dn, evol: p && p.posees ? ecartPts(q.dn, p.dn) : null, prix1: q.prix.mode, pa: paDe(d.l), prixMed: q.prix.med, fourchette: q.prix.p10, f2: q.prix.p90, n: q.prix.n, lin: q.lineaire, q };
+    return { d, ref: d.l, marque: d.marque, dn: q.dn, evol: p && p.posees ? ecartPts(q.dn, p.dn) : null, prix1: q.prix.mode, pa: paDe(d.l), ...(tradi ? (mg => ({ marge: mg ? mg.m : null, taux: mg ? mg.taux : null }))(margeDe(d, I)) : {}), prixMed: q.prix.med, fourchette: q.prix.p10, f2: q.prix.p90, n: q.prix.n, lin: q.lineaire, q };
   }).filter(Boolean);
   // Filtre du tableau (demande du 24/12/2026) : Tous, un format, ou une de nos marques (ex. Kirène)
   const formatsR = SANS_FORMATS.has(E.rayon) ? [] : [...new Set(refsTous.map(r => fmtDe(r.d)).filter(Boolean))].sort((a, b) => tdbFormat(a).ml - tdbFormat(b).ml);
@@ -526,15 +547,15 @@ function actualiser() {
   const refs = refsTous.filter(r => !fR || dansChoix(r.d, fR, E.rayon));
   const col = E.tri.col;
   refs.sort((a, b) => ((a[col] ?? -1) < (b[col] ?? -1) ? -1 : (a[col] ?? -1) > (b[col] ?? -1) ? 1 : 0) * E.tri.sens || a.ref.localeCompare(b.ref));
-  const c4 = carte(`Références · ${nomRayon(E.rayon)}`, tradi ? `${periodeTxt} · DN = part des visites où la référence est présente · PV = prix de vente à l'unité le plus relevé · PA = prix d'achat du colis le plus relevé`
+  const c4 = carte(`Références · ${nomRayon(E.rayon)}`, tradi ? `${periodeTxt} · DN = part des visites où la référence est présente · PV = prix de vente à l'unité le plus relevé · PA = prix d'achat du colis le plus relevé · marge = PV − PA ÷ unités du colis`
     : `${periodeTxt} · DN = part des visites où la référence est présente · 1er prix = prix le plus relevé · linéaire = part des facings du segment`, { large: true, id: 'references' });
   c4.corps.append(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Filtrer les références' }, ['', ...formatsR, ...nosR].map(f =>
     el('button', { class: 'basculer' + (/^[mv]\|/.test(f) ? ' nos' : ''), 'aria-pressed': String(f === fR), onclick: () => { E.filtreRefs[E.rayon] = f; actualiser(); } },
       f === '' ? 'Tous' : nomChoix(f, E.rayon)))));
   // TRADI. : pas de facings (pas de linéaire) ; PV unité et PA colis
-  const colonnes = tradi ? [['ref', 'Référence'], ['marque', 'Marque'], ['dn', 'DN'], ['evol', compTxt], ['prix1', 'PV unité'], ['fourchette', 'Fourchette PV'], ['pa', 'PA colis'], ['n', 'Relevés de PV']]
+  const colonnes = tradi ? [['ref', 'Référence'], ['marque', 'Marque'], ['dn', 'DN'], ['evol', compTxt], ['prix1', 'PV unité'], ['pa', 'PA colis'], ['marge', 'Marge / unité'], ['taux', 'Taux de marge'], ['n', 'Relevés de PV']]
     : [['ref', 'Référence'], ['marque', 'Marque'], ['dn', 'DN'], ['evol', compTxt], ['prix1', '1er prix'], ['fourchette', 'Fourchette habituelle'], ['lin', 'Linéaire'], ['n', 'Relevés de prix']];
-  const fmt = { ref: v => v, marque: v => nomMarque(v, E.rayon), dn: pct, evol: fleche, prix1: prixF, pa: prixF, prixMed: prixF, fourchette: (v, r) => (v === null ? '–' : v === r.f2 ? prixF(v) : `${Math.round(v).toLocaleString('fr-FR')} – ${prixF(r.f2)}`), lin: pct, n: nombre };
+  const fmt = { ref: v => v, marque: v => nomMarque(v, E.rayon), dn: pct, evol: fleche, prix1: prixF, pa: prixF, marge: prixF, taux: tauxF, prixMed: prixF, fourchette: (v, r) => (v === null ? '–' : v === r.f2 ? prixF(v) : `${Math.round(v).toLocaleString('fr-FR')} – ${prixF(r.f2)}`), lin: pct, n: nombre };
   c4.corps.append(el('div', { class: 'tableau-wrap' }, el('table', {},
     el('thead', {}, el('tr', {}, colonnes.map(([k, t], i) => el('th', { class: i < 2 ? 'g' : null, 'aria-sort': col === k ? (E.tri.sens < 0 ? 'descending' : 'ascending') : null,
       onclick: () => { E.tri = { col: k, sens: col === k ? -E.tri.sens : (i < 2 ? 1 : -1) }; actualiser(); } }, t)))),
@@ -545,7 +566,7 @@ function actualiser() {
       colonnes.map(([k], i) => el('td', { class: i < 2 ? 'g' : null }, i === 0 && ch ? el('i', { class: 'pastille', style: `background:${ch.couleur}` }) : null, fmt[k](r[k], r)))); })))));
   if (!refs.length) c4.corps.querySelector('.tableau-wrap').replaceWith(el('p', { class: 'vide' }, 'Aucune référence relevée.'));
   c4.corps.append(el('p', { class: 'note' }, tradi
-    ? 'Cliquez une ou plusieurs références (5 au plus) pour les comparer sur 12 mois ; un second clic retire la référence. Fourchette PV = 80 % des prix de vente relevés (les 10 % les plus bas et les plus hauts, souvent des erreurs de saisie, sont écartés). Prix au-dessus de 17 F seulement.'
+    ? 'Cliquez une ou plusieurs références (5 au plus) pour les comparer sur 12 mois ; un second clic retire la référence. Marge du détaillant par unité = PV unité − PA colis ÷ unités du colis ; taux de marge = marge ÷ prix d\'achat unitaire. Prix les plus relevés, au-dessus de 17 F seulement.'
     : 'Cliquez une ou plusieurs références (5 au plus) pour les comparer sur 12 mois ; un second clic retire la référence. Fourchette habituelle = 80 % des prix relevés (les 10 % les plus bas et les plus hauts, souvent des erreurs de saisie, sont écartés). Prix au-dessus de 17 F seulement ; parts de linéaire supérieures à 100 % écartées.'));
   enfants.push(el('div', { class: 'grille' }, c4.c));
 
@@ -563,9 +584,17 @@ function actualiser() {
     const cp = carte(`${nom} · ${tradi ? 'PV unité' : '1er prix'} par mois`, tradi ? 'Prix de vente à l\'unité le plus relevé chaque mois' : 'Prix le plus relevé chaque mois', { id: 'detail-prix' });
     avecBascule(cp, corps => courbes(corps, mois12, sPrix, { titre: cp.c.querySelector('h2').textContent, format: prixF, max: null }),
       () => tableSimple(['Mois', ...sPrix.map(x => x.nom)], mois12.map((m, i) => [nomMoisLong(m), ...sPrix.map(x => prixF(x.valeurs[i]))])));
+    if (tradi) {   // marge par mois : PV et PA les plus relevés de chaque mois
+      const sMarge = ch.map(x => { const q = I12.q['p|' + x.ref] || { parMois: {} }, a = I12.q['a|' + x.ref] || { parMois: {} }, d = E.dico.find(y => y.type === 'produit' && y.l === x.ref) || {};
+        return { nom: x.ref, couleur: x.couleur, valeurs: mois12.map(m => { const g = marge(q.parMois[m] ? q.parMois[m].prixMode : null, a.parMois[m] ? a.parMois[m].prixMode : null, d.colis); return g ? Math.round(g.m) : null; }) }; });
+      const cm = carte(`${nom} · Marge détaillant par mois`, 'Marge par unité = PV unité − PA colis ÷ unités du colis', { id: 'detail-marge' });
+      avecBascule(cm, corps => courbes(corps, mois12, sMarge, { titre: cm.c.querySelector('h2').textContent, format: prixF, max: null }),
+        () => tableSimple(['Mois', ...sMarge.map(x => x.nom)], mois12.map((m, i) => [nomMoisLong(m), ...sMarge.map(x => prixF(x.valeurs[i]))])));
+      g2.append(cm.c);
+    }
     const effacer = el('button', { class: 'basculer', onclick: () => { E.references = []; actualiser(); } }, 'Effacer la sélection');
     cd.c.querySelector('.carte-tete').append(effacer);
-    g2.append(cd.c, cp.c);
+    g2.prepend(cd.c, cp.c);
     enfants.push(g2);
   }
   const sources = Object.keys(E.cubes).map(s => s.replace(/^GMS - AUDIT - archive /, 'archive ').replace(/ TRADI\./, '')).sort().join(', ');
