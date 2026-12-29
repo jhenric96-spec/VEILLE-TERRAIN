@@ -46,6 +46,7 @@ const TUILES_TRADI = [
 const PAGES = {
   gms: { nom: 'GMS', tuiles: TUILES_GMS, canal: 'Canal', enseigne: 'Enseigne', magasin: 'Magasin', tous: ['Tous', 'Toutes', 'Tous'], magasins: 'Magasins visités', tradi: false },
   tradi: { nom: 'TRADI.', tuiles: TUILES_TRADI, canal: 'Zone', enseigne: 'Type de PDV', magasin: 'Point de vente', tous: ['Toutes', 'Tous', 'Tous'], magasins: 'PDV visités', tradi: true },
+  frigos: { nom: 'FRIGOS', tuiles: [], canal: 'Circuit', enseigne: 'Enseigne / zone', magasin: 'Point de vente', tous: ['Tous', 'Toutes', 'Tous'], magasins: 'PDV visités', frigos: true },
 };
 const PERIODES = [['1m', 'Dernier mois'], ['3m', '3 derniers mois'], ['6m', '6 derniers mois'], ['12m', '12 derniers mois'], ['annee', 'Année en cours'], ['perso', 'Personnalisée']];
 
@@ -94,6 +95,7 @@ const nomMoisLong = m => { const [a, n] = m.split('-'); return `${MOIS_LONGS[Num
 const ajoutMois = (m, k) => { const [a, n] = m.split('-').map(Number); const t = a * 12 + n - 1 + k; return `${Math.floor(t / 12)}-${String(t % 12 + 1).padStart(2, '0')}`; };
 const ecartMois = (a, b) => { const [x, y] = a.split('-').map(Number), [u, v] = b.split('-').map(Number); return (u * 12 + v) - (x * 12 + y); };
 const casse = s => String(s || '').toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (t, a, b) => a + b.toUpperCase());
+const casseNom = s => (/^(TRADI\.|HORECA|[A-Z]{2,4})$/.test(String(s)) ? String(s) : casse(s));   // sigles gardés : KFC, TRADI., HORECA
 // En jus nectar, Présséa = la gamme 1L, distincte de Présséa 1L 100 %
 const nomMarque = (m, rayon) => (rayon === 'JUS NECTAR' && m === 'PRESSEA' ? 'Présséa 1L' : { KIRENE: 'Kirène', PRESSEA: 'Présséa', 'PRESSEA 100%': 'Présséa 1L 100%', SEO: 'Séo', 'CASAMANCAISE LE JUS': 'Casamançaise Le Jus', CASAMANCAISE: 'Casamançaise', "CANDY'UP": "Candy'Up", '3X': '3X' }[m] || casse(m));
 // Libellés affichés des rayons (demande du 24/12/2026) ; les clés des données ne changent pas
@@ -198,7 +200,7 @@ function barreFiltres(du, au, chiffres) {
   const moisIdx = new Set(E.cube.mois.map((m, i) => (m >= du && m <= au ? i : -1)).filter(i => i >= 0));
   const vus = new Set(E.cube.visites.filter(v => moisIdx.has(v[0])).map(v => v[1]));
   const mags = E.cube.mag.filter((m, i) => vus.has(i) || m[0] === E.magasin);
-  const options = (vals, actuel, tous) => [el('option', { value: '' }, tous), ...vals.map(v => el('option', { value: v, selected: v === actuel }, casse(v)))];
+  const options = (vals, actuel, tous) => [el('option', { value: '' }, tous), ...vals.map(v => el('option', { value: v, selected: v === actuel }, casseNom(v)))];
   const uniques = a => [...new Set(a.filter(Boolean))].sort((x, y) => x.localeCompare(y, 'fr'));
   const canaux = uniques(mags.map(m => m[2]).concat(E.canal));
   const enseignes = uniques(mags.filter(m => !E.canal || m[2] === E.canal).map(m => m[1]).concat(E.enseigne));
@@ -219,7 +221,7 @@ function barreFiltres(du, au, chiffres) {
     champ(PG().enseigne, sel({ onchange: changer('enseigne', ['magasin']) }, options(enseignes, E.enseigne, PG().tous[1])), true),
     champ(PG().magasin, sel({ onchange: changer('magasin') }, options(magasins, E.magasin, PG().tous[2])), true),
     (E.canal || E.enseigne || E.magasin) ? el('button', { class: 'lien-reinit', title: `Tout afficher (retirer ${[PG().canal, PG().enseigne, PG().magasin].join(', ').toLowerCase()})`, 'aria-label': 'Tout afficher', onclick: () => { E.canal = E.enseigne = E.magasin = ''; actualiser(); } }, '✕') : null),
-    el('div', { class: 'rayons', role: 'group', 'aria-label': 'Rayon' }, rayons.map(r => el('button', { 'aria-pressed': String(r === E.rayon), onclick: () => { E.rayon = r; E.marque = ''; E.references = []; actualiser(); } }, nomRayon(r))))));
+    !rayons.length ? null : el('div', { class: 'rayons', role: 'group', 'aria-label': 'Rayon' }, rayons.map(r => el('button', { 'aria-pressed': String(r === E.rayon), onclick: () => { E.rayon = r; E.marque = ''; E.references = []; actualiser(); } }, nomRayon(r))))));
 }
 
 /* ---------- Pages GMS / TRADI. : chaque page garde ses données et ses filtres ---------- */
@@ -388,6 +390,7 @@ function tuile(lib, val, delta, nous) {
 }
 function actualiser() {
   if (!E.cube || !E.cube.mois.length) { document.getElementById('tdb').replaceChildren(el('p', { class: 'vide' }, 'Aucune visite reçue pour le moment.')); return; }
+  if (PG().frigos) { actualiserFrigos(); return; }
   const [du, au] = bornes(), n = ecartMois(du, au) + 1, pdu = ajoutMois(du, -n), pau = ajoutMois(du, -1);
   const utiles = anneesUtiles(du, au);
   if (utiles.some(a => !E.annees.has(a) && (E.disponibles.includes(a)))) { charger(utiles).then(actualiser).catch(err => alert('Chargement impossible : ' + err.message)); }
@@ -598,6 +601,135 @@ function actualiser() {
     enfants.push(g2);
   }
   const sources = Object.keys(E.cubes).map(s => s.replace(/^GMS - AUDIT - archive /, 'archive ').replace(/ TRADI\./, '')).sort().join(', ');
+  enfants.push(el('p', { class: 'note' }, `Sources : ${sources}.`));
+  main.replaceChildren(...enfants);
+  E.aDessiner.forEach(f => f());
+  colorerFleches(main);
+}
+
+/* ---------- Vue FRIGOS (29/12/2026) ----------
+   Les PDV audités sont tous équipés et les photos avant / après sont obligatoires (Kobo et application) : la page suit la
+   couverture du parc (PDV équipés visités ou non), la fréquence de passage et le parc de frigos. PDV connus = PDV visités
+   au moins une fois depuis le début de l'historique jusqu'à la fin de la période (mêmes filtres). Calculs : tdbFrigos. */
+const COULEUR_CIRCUIT = { 'TRADI.': '#044ADB', HORECA: '#00b894' };
+const unDec = v => (v === null || v === undefined || !isFinite(v) ? '–' : (Math.round(v * 10) / 10).toLocaleString('fr-FR'));
+const tauxQ = a => (a && a.n ? Math.round(a.oui / a.n * 1000) / 10 : null);
+const couverture = (X, H) => (H.magasins ? Math.round(X.magasins / H.magasins * 1000) / 10 : null);
+const passages = X => (X.magasins ? X.visites / X.magasins : null);
+function actualiserFrigos() {
+  const [du, au] = bornes(), n = ecartMois(du, au) + 1, pdu = ajoutMois(du, -n), pau = ajoutMois(du, -1);
+  const utiles = anneesUtiles(du, au);
+  if (utiles.some(a => !E.annees.has(a) && E.disponibles.includes(a))) { charger(utiles).then(actualiser).catch(err => alert('Chargement impossible : ' + err.message)); }
+  const debut = E.cube.mois.slice().sort()[0];
+  const I = tdbFrigos(E.cube, filtre(du, au)), P = tdbFrigos(E.cube, filtre(pdu, pau));
+  const H = tdbFrigos(E.cube, filtre(debut, au)), HP = pau >= debut ? tdbFrigos(E.cube, filtre(debut, pau)) : { magasins: 0 };
+  const periodeTxt = du === au ? nomMoisLong(du) : `${nomMoisLong(du)} → ${nomMoisLong(au)}`, compTxt = `vs ${pdu === pau ? nomMoisLong(pdu) : `${nomMois(pdu)} → ${nomMois(pau)}`}`;
+  E.aDessiner = [];
+  const main = document.getElementById('tdb');
+  const chiffre = (lib, val, delta, titre) => el('div', { class: 'chiffre', title: titre || '' }, el('div', { class: 'l1' }, el('span', { class: 'lib' }, lib), el('b', {}, val)), el('div', { class: 'delta' }, delta || '\u00a0'));
+  const chiffres = el('div', { class: 'chiffres', 'aria-label': 'Volume de la période' },
+    chiffre('Visites', nombre(I.visites), P.visites ? `période préc. : ${nombre(P.visites)}` : '', `${periodeTxt} · ${compTxt}`),
+    chiffre(PG().magasins, nombre(I.magasins), P.visites ? `période préc. : ${nombre(P.magasins)}` : '', `${periodeTxt} · ${compTxt}`));
+  const enfants = [barreFiltres(du, au, chiffres)];
+  if (!H.magasins) { main.replaceChildren(...enfants, el('p', { class: 'vide' }, `Aucune visite pour ces filtres (${periodeTxt}).`)); return; }
+
+  // Indicateurs clés
+  const cI = couverture(I, H), cP = P.visites ? couverture(P, HP) : null;
+  const t1 = tuile('Couverture du parc', pct(cI), `${nombre(I.magasins)} PDV visités sur ${nombre(H.magasins)}${cP !== null ? ` · ${fleche(ecartPts(cI, cP))} ${compTxt}` : ''}`, true);
+  t1.title = 'PDV visités sur la période ÷ PDV équipés connus (visités au moins une fois depuis le début de l\'historique)';
+  const t2 = tuile('PDV non visités', nombre(H.magasins - I.magasins), P.visites ? `période préc. : ${nombre(HP.magasins - P.magasins)}` : '', true);
+  t2.title = 'PDV équipés connus sans visite sur la période : liste dans le tableau Points de vente';
+  const t3 = tuile('Passages par PDV', unDec(passages(I)), P.visites ? `période préc. : ${unDec(passages(P))}` : '', true);
+  t3.title = 'Visites ÷ PDV visités sur la période';
+  const cc = I.parc['CAN COOLER'].total;
+  const t4 = tuile('Frigos suivis', nombre(I.parc.FRIGO.total), `dans ${nombre(I.parc.FRIGO.pdv)} PDV visités${cc ? ` · ${nombre(cc)} can cooler${cc > 1 ? 's' : ''}` : ''}`, true);
+  t4.title = 'Dernier nombre de frigos relevé dans chaque PDV visité sur la période';
+  enfants.push(el('section', { class: 'tuiles', 'aria-label': 'Indicateurs clés' }, [t1, t2, t3, t4]));
+
+  // 1 et 2. Visites et couverture par mois, par circuit (12 derniers mois)
+  const mois12 = Array.from({ length: 12 }, (_, i) => ajoutMois(au, i - 11)).filter(m => m >= debut);
+  const circuits = ['TRADI.', 'HORECA'].filter(c => Object.values(H.parMag).some(p => p.circuit === c));
+  const parCircuit = circuits.map(c => {
+    const f = Object.assign(filtre(mois12[0], au), { canaux: [c] }), X = tdbFrigos(E.cube, f), Hc = tdbFrigos(E.cube, Object.assign(filtre(debut, au), { canaux: [c] }));
+    const connus = m => Object.values(Hc.parMag).filter(p => p.premier <= m).length;
+    // Avant la première visite du circuit (ex. HORECA suivi depuis septembre 2026) : pas de point, plutôt qu'un 0
+    const debutC = Object.values(Hc.parMag).reduce((a, p) => (p.premier < a ? p.premier : a), '9999-99');
+    return { c, X, visites: mois12.map(m => (m < debutC ? null : X.parMois[m] ? X.parMois[m].visites : 0)),
+      couv: mois12.map(m => { const k = connus(m); return k ? Math.round((X.parMois[m] ? X.parMois[m].magasins : 0) / k * 1000) / 10 : null; }) };
+  });
+  const serie = (x, cle) => ({ nom: casseNom(x.c), couleur: COULEUR_CIRCUIT[x.c] || 'var(--neutre)', valeurs: x[cle] });
+  const grille = el('div', { class: 'grille' });
+  const c1 = carte('Visites par mois', `Par circuit · 12 derniers mois jusqu'à ${nomMoisLong(au)}`, { id: 'frigos-visites' });
+  avecVues(c1, [
+    { nom: 'Courbe', dessiner: corps => courbes(corps, mois12, parCircuit.map(x => serie(x, 'visites')), { titre: 'Visites par mois', format: nombre, max: null }) },
+    { nom: 'Tableau', dessiner: corps => corps.replaceChildren(tableSimple(['Mois', ...parCircuit.map(x => casseNom(x.c)), ...(parCircuit.length > 1 ? ['Total'] : [])],
+      mois12.map((m, i) => [nomMoisLong(m), ...parCircuit.map(x => (x.visites[i] === null ? '–' : nombre(x.visites[i]))), ...(parCircuit.length > 1 ? [nombre(parCircuit.reduce((s, x) => s + (x.visites[i] || 0), 0))] : [])]))) },
+  ], 'Courbe');
+  const c2 = carte('Couverture du parc par mois', 'PDV visités dans le mois ÷ PDV équipés connus à ce mois · par circuit', { id: 'frigos-couverture' });
+  avecVues(c2, [
+    { nom: 'Courbe', dessiner: corps => courbes(corps, mois12, parCircuit.map(x => serie(x, 'couv')), { titre: 'Couverture du parc par mois' }) },
+    { nom: 'Tableau', dessiner: corps => corps.replaceChildren(tableSimple(['Mois', ...parCircuit.map(x => casseNom(x.c))], mois12.map((m, i) => [nomMoisLong(m), ...parCircuit.map(x => pct(x.couv[i]))]))) },
+  ], 'Courbe');
+  grille.append(c1.c, c2.c);
+
+  // 3. Par enseigne (HORECA) ou zone (TRADI.)
+  const groupes = Object.values(H.parGroupe).map(g => {
+    const x = I.parGroupe[g.groupe];
+    const r = { groupe: g.groupe, circuit: g.circuits.join(', '), connus: g.magasins, visites: x ? x.visites : 0, vus: x ? x.magasins : 0, frigos: x ? x.parc.FRIGO.total : 0 };
+    r.couv = r.connus ? Math.round(r.vus / r.connus * 1000) / 10 : null; r.pass = r.vus ? r.visites / r.vus : null;
+    return r;
+  }).sort((a, b) => b.couv - a.couv || b.connus - a.connus);
+  const c3 = carte('Couverture par enseigne / zone', `Enseignes HORECA et zones TRADI. · ${periodeTxt}`, { id: 'frigos-groupes' });
+  avecVues(c3, [
+    { nom: 'Graphique', dessiner: corps => { barres(corps, groupes.map(g => ({ libelle: casseNom(g.groupe), cle: g.groupe, valeur: g.couv, accent: true,
+      detail: `${nombre(g.vus)} PDV visités sur ${nombre(g.connus)} · ${nombre(g.visites)} visites` })), { titre: 'Couverture par enseigne / zone',
+      surClic: it => { E.enseigne = it.cle; E.magasin = ''; actualiser(); } });
+      corps.append(el('p', { class: 'note' }, 'Cliquez une barre pour filtrer la page sur cette enseigne ou zone.')); } },
+    { nom: 'Tableau', dessiner: corps => corps.replaceChildren(tableSimple(['Enseigne / zone', 'Circuit', 'PDV connus', 'PDV visités', 'Couverture', 'Visites', 'Passages / PDV', 'Frigos suivis'],
+      groupes.map(g => [casseNom(g.groupe), casseNom(g.circuit), nombre(g.connus), nombre(g.vus), pct(g.couv), nombre(g.visites), unDec(g.pass), nombre(g.frigos)]))) },
+  ], 'Graphique');
+
+  // 4. Activité par merchandiser
+  const merch = Object.values(I.parMerch).map(x => ({ merch: x.merch, visites: x.visites, vus: x.magasins, pass: x.magasins ? x.visites / x.magasins : null, photos: tauxQ(I.q['pm|' + x.merch]) }))
+    .sort((a, b) => b.visites - a.visites || a.merch.localeCompare(b.merch));
+  const c4 = carte('Activité par merchandiser', `${periodeTxt} · photos complètes = photos avant et après de chaque équipement déclaré`, { id: 'frigos-merch' });
+  const maxV = Math.max(1, ...merch.map(x => x.visites));
+  avecVues(c4, [
+    { nom: 'Tableau', dessiner: corps => corps.replaceChildren(tableSimple(['Merchandiser', 'Visites', 'PDV visités', 'Passages / PDV', 'Photos complètes'],
+      merch.map(x => [casse(x.merch), nombre(x.visites), nombre(x.vus), unDec(x.pass), pct(x.photos)]))) },
+    { nom: 'Graphique', dessiner: corps => barres(corps, merch.map(x => ({ libelle: casse(x.merch), valeur: x.visites, accent: true, detail: `${nombre(x.vus)} PDV visités` })),
+      { titre: 'Visites par merchandiser', max: maxV, format: nombre }) },
+  ], 'Tableau');
+  if (!merch.length) c4.corps.append(el('p', { class: 'vide' }, 'Aucune visite sur la période.'));
+  grille.append(c3.c, c4.c);
+  enfants.push(grille);
+
+  // 5. Points de vente : visités ou non sur la période, du plus ancien passage au plus récent par défaut
+  E.triF = E.triF || { col: 'dernier', sens: 1 };
+  E.filtrePdv = E.filtrePdv || '';
+  const pdvTous = Object.values(H.parMag).map(p => {
+    const x = I.parMag[p.nom];
+    return { nom: p.nom, groupe: p.groupe, circuit: p.circuit, visites: x ? x.visites : 0, dernier: p.dernier, frigos: p.parc.FRIGO.total, cc: p.parc['CAN COOLER'].total, vu: !!x };
+  });
+  const pdvs = pdvTous.filter(p => !E.filtrePdv || (E.filtrePdv === 'non' ? !p.vu : p.vu));
+  const col = E.triF.col;
+  pdvs.sort((a, b) => ((a[col] < b[col] ? -1 : a[col] > b[col] ? 1 : 0) * E.triF.sens) || a.nom.localeCompare(b.nom));
+  const c5 = carte('Points de vente', `${periodeTxt} · dernière visite connue, même avant la période · frigos et can coolers = dernier nombre relevé`, { large: true, id: 'frigos-pdv' });
+  const nNon = pdvTous.filter(p => !p.vu).length;
+  c5.corps.append(el('div', { class: 'vues formats', role: 'group', 'aria-label': 'Filtrer les points de vente' },
+    [['', `Tous (${nombre(pdvTous.length)})`], ['non', `Non visités (${nombre(nNon)})`], ['oui', `Visités (${nombre(pdvTous.length - nNon)})`]].map(([v, t]) =>
+      el('button', { class: 'basculer', 'aria-pressed': String(E.filtrePdv === v), onclick: () => { E.filtrePdv = v; actualiser(); } }, t))));
+  const colonnes = [['nom', 'Point de vente'], ['groupe', 'Enseigne / zone'], ['circuit', 'Circuit'], ['visites', 'Visites'], ['dernier', 'Dernière visite'], ['frigos', 'Frigos'], ['cc', 'Can coolers']];
+  const fmt = { nom: casse, groupe: casseNom, circuit: casseNom, visites: nombre, dernier: nomMoisListe, frigos: nombre, cc: nombre };
+  c5.corps.append(pdvs.length ? el('div', { class: 'tableau-wrap' }, el('table', {},
+    el('thead', {}, el('tr', {}, colonnes.map(([k, t], i) => el('th', { class: i < 3 ? 'g' : null, 'aria-sort': col === k ? (E.triF.sens < 0 ? 'descending' : 'ascending') : null,
+      onclick: () => { E.triF = { col: k, sens: col === k ? -E.triF.sens : (i < 3 || k === 'dernier' ? 1 : -1) }; actualiser(); } }, t)))),
+    el('tbody', {}, pdvs.map(p => el('tr', { class: p.vu ? null : 'non-visite', title: p.vu ? null : 'Non visité sur la période' },
+      colonnes.map(([k], i) => el('td', { class: i < 3 ? 'g' : null }, fmt[k](p[k])))))))) : el('p', { class: 'vide' }, 'Aucun point de vente.'));
+  const photos = tauxQ(I.q['k|PHOTOS']);
+  c5.corps.append(el('p', { class: 'note' }, `Cliquez un en-tête pour trier. Lignes en gris : PDV non visités sur la période. Dernière visite au mois près.${photos !== null ? ` Photos avant / après complètes sur ${pct(photos)} des visites de la période (obligatoires dans Kobo et l'application).` : ''}`));
+  enfants.push(el('div', { class: 'grille' }, c5.c));
+  const sources = Object.keys(E.cubes).map(s => s.replace(/^Kobo FRIGOS/, 'Kobo')).sort().join(', ');
   enfants.push(el('p', { class: 'note' }, `Sources : ${sources}.`));
   main.replaceChildren(...enfants);
   E.aDessiner.forEach(f => f());

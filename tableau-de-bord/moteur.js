@@ -287,6 +287,115 @@ function tdbCubeTradi(entetes, lignes, dico, source, pdvs) {
   return tdbCube(ent.concat(['MAGASIN', 'ENSEIGNE', 'CANAL'], pv.map(x => 'PRIX ' + x[0])), lig, dico, source);
 }
 
+/* ---------- FRIGOS (page FRIGOS, 29/12/2026) ----------
+   HORECA - FRIGOS et TRADI. - FRIGOS (application) et historique Kobo, même format de cube que GMS : mag = [point de
+   vente, enseigne (HORECA) ou zone (TRADI.), circuit]. Faits [oui, somme, n] par mois × point de vente × question :
+   - e|FRIGO, e|CAN COOLER : n = visites où le nombre est renseigné, somme = équipements comptés, oui = au moins un ;
+   - k|PHOTOS : n = visites avec au moins un équipement, oui = photos AVANT et APRÈS de chaque équipement déclaré
+     (4 au plus, comme le questionnaire), somme = photos prises ; k|PHOTOS ATTENDUES : somme = photos demandées ;
+   - pm|MERCHANDISER : même règle que k|PHOTOS, par merchandiser.
+   pdvs (TRADI.) = { 'NOM OU CODE EN MAJUSCULES': [nom, secteur] } ; une colonne SECTEUR dans les lignes passe avant. */
+const TDB_EQUIPEMENTS = ['FRIGO', 'CAN COOLER'];
+function tdbCubeFrigos(entetes, lignes, source, circuit, pdvs) {
+  const e = entetes.map(x => String(x == null ? '' : x).trim()), col = k => e.indexOf(k);
+  const iDate = col('DATE'), iStart = col('start'), iMerch = col('NOM MERCHANDISEUR'), iEns = col('ENSEIGNE'), iPdv = col('POINT DE VENTE'), iSect = col('SECTEUR');
+  const iResto = e.reduce((a, x, i) => (/^RESTAURANT(\.\d+)?$/.test(x) ? a.concat(i) : a), []);
+  const iNb = { FRIGO: e.findIndex(x => /^NOMBRE DE FRIGOS/.test(x)), 'CAN COOLER': e.findIndex(x => /^NOMBRE DE CAN COOLER/.test(x)) };
+  // photos[équipement][numéro] = { AVANT: [colonnes], APRES: [colonnes] } (photo Kobo ou lien _URL de l'application)
+  const photos = {};
+  e.forEach((x, i) => {
+    const m = x.match(/^PHOTO (FRIGO|CAN COOLER) : (\d) - (AVANT|APRES)/);
+    if (!m) return;
+    const t = photos[m[1]] = photos[m[1]] || {}, p = t[m[2]] = t[m[2]] || { AVANT: [], APRES: [] };
+    p[m[3]].push(i);
+  });
+  const val = (l, i) => (i < 0 || tdbVide(l[i]) ? '' : String(l[i]).replace(/\s+/g, ' ').trim());
+  const c = tdbVideCube(source), idx = { mois: {}, mag: {}, merch: {}, q: {} };
+  const index = (dim, cle, v) => { if (!(cle in idx[dim])) { idx[dim][cle] = c[dim].length; c[dim].push(v); } return idx[dim][cle]; };
+  const visites = {}, faits = {}, posees = {};
+  lignes.forEach(l => {
+    const d = iDate >= 0 && !tdbVide(l[iDate]) && String(l[iDate]).trim() !== '' ? l[iDate] : iStart >= 0 ? l[iStart] : '';
+    const mois = tdbMois(d);
+    let nom = '', groupe = '';
+    if (circuit === 'HORECA') { nom = iResto.map(i => val(l, i)).filter(Boolean)[0] || ''; groupe = val(l, iEns).toUpperCase() || 'NON RENSEIGNÉ'; }
+    else {
+      const brut = val(l, iPdv), connu = (pdvs || {})[brut.toUpperCase()];
+      nom = connu ? connu[0] : brut;
+      groupe = tdbZone(val(l, iSect) || (connu ? connu[1] : '')) || 'NON RENSEIGNÉ';
+    }
+    if (!mois || !nom) return;
+    nom = nom.toUpperCase();
+    const merch = val(l, iMerch).toUpperCase() || 'NON RENSEIGNÉ';
+    const mi = index('mois', mois, mois), gi = index('mag', nom, [nom, groupe, circuit]);
+    const vk = mi + '|' + gi + '|' + index('merch', merch, merch);
+    visites[vk] = (visites[vk] || 0) + 1;
+    const fait = q => {
+      const qi = index('q', q.join('|'), q), pk = mi + '|' + qi, fk = mi + '|' + gi + '|' + qi;
+      posees[pk] = (posees[pk] || 0) + 1;
+      return faits[fk] || (faits[fk] = [0, 0, 0, {}]);
+    };
+    let attendues = 0, prises = 0, complet = true, equipe = false;
+    TDB_EQUIPEMENTS.forEach(t => {
+      const n = tdbNombre(val(l, iNb[t]));
+      if (!(n >= 0)) return;
+      const f = fait(['e', t]); f[2]++; f[1] += n; if (n > 0) { f[0]++; equipe = true; }
+      for (let k = 1; k <= Math.min(n, 4); k++) {
+        const p = (photos[t] || {})[k];
+        ['AVANT', 'APRES'].forEach(mo => { attendues++; if (p && p[mo].some(i => val(l, i))) prises++; else complet = false; });
+      }
+    });
+    if (!equipe) return;
+    const fp = fait(['k', 'PHOTOS']); fp[2]++; fp[1] += prises; if (complet) fp[0]++;
+    fait(['k', 'PHOTOS ATTENDUES'])[1] += attendues;
+    const fm = fait(['pm', merch]); fm[2]++; if (complet) fm[0]++;
+  });
+  return tdbSortie(c, visites, faits, posees);
+}
+/* Indicateurs FRIGOS d'un cube filtré (même filtre que tdbIndicateurs). Taux = oui ÷ n. Parc = dernier nombre relevé
+   dans chaque point de vente sur la période (moyenne arrondie du dernier mois s'il y a eu plusieurs visites). */
+function tdbFrigos(c, filtre) {
+  filtre = filtre || {};
+  const dans = (liste, v) => !liste || !liste.length || liste.indexOf(v) >= 0;
+  const moisOk = c.mois.map(m => (!filtre.du || m >= filtre.du) && (!filtre.au || m <= filtre.au));
+  const magOk = c.mag.map(([nom, ens, canal]) => dans(filtre.canaux, canal) && dans(filtre.enseignes, ens) && dans(filtre.magasins, nom));
+  const merchOk = c.merch.map(m => dans(filtre.merch, m));
+  const r = { visites: 0, magasins: 0, mois: [], q: {}, parMois: {}, parMag: {}, parGroupe: {}, parMerch: {}, parc: {} };
+  const paire = {};
+  c.visites.forEach(([mi, gi, ri, n]) => {
+    if (!moisOk[mi] || !magOk[gi] || !merchOk[ri]) return;
+    const m = c.mois[mi], g = c.mag[gi], merch = c.merch[ri];
+    paire[mi + '|' + gi] = 1; r.visites += n;
+    const pmo = r.parMois[m] || (r.parMois[m] = { visites: 0, magasins: 0, mags: {}, q: {} });
+    pmo.visites += n; pmo.mags[g[0]] = 1;
+    const pm = r.parMag[g[0]] || (r.parMag[g[0]] = { nom: g[0], groupe: g[1], circuit: g[2], visites: 0, premier: m, dernier: '', q: {}, dernierQ: {} });
+    pm.visites += n; if (m > pm.dernier) pm.dernier = m; if (m < pm.premier) pm.premier = m;
+    const pg = r.parGroupe[g[1]] || (r.parGroupe[g[1]] = { groupe: g[1], circuits: {}, visites: 0, magasins: 0, mags: {}, q: {}, parc: {} });
+    pg.visites += n; pg.mags[g[0]] = 1; pg.circuits[g[2]] = 1;
+    const pr = r.parMerch[merch] || (r.parMerch[merch] = { merch, visites: 0, magasins: 0, mags: {} });
+    pr.visites += n; pr.mags[g[0]] = 1;
+  });
+  const ajouter = (o, k, f) => { const a = o[k] || (o[k] = { oui: 0, somme: 0, n: 0 }); a.oui += f[3]; a.somme += f[4]; a.n += f[5]; };
+  c.faits.forEach(f => {
+    if (!paire[f[0] + '|' + f[1]]) return;
+    const k = c.q[f[2]].join('|'), m = c.mois[f[0]], g = c.mag[f[1]], pm = r.parMag[g[0]];
+    ajouter(r.q, k, f); ajouter(r.parMois[m].q, k, f); ajouter(pm.q, k, f); ajouter(r.parGroupe[g[1]].q, k, f);
+    if (m === pm.dernier) ajouter(pm.dernierQ, k, f);
+  });
+  const parc = (o, p) => TDB_EQUIPEMENTS.forEach(t => {
+    const a = p.dernierQ['e|' + t], x = o[t] || (o[t] = { total: 0, pdv: 0, equipes: 0 });
+    if (!a || !a.n) return;
+    const v = Math.round(a.somme / a.n); x.total += v; x.pdv++; if (v > 0) x.equipes++;
+  });
+  Object.keys(r.parMag).forEach(k => { const p = r.parMag[k]; p.parc = {}; parc(p.parc, p); parc(r.parc, p); parc(r.parGroupe[p.groupe].parc, p); });
+  TDB_EQUIPEMENTS.forEach(t => { r.parc[t] = r.parc[t] || { total: 0, pdv: 0, equipes: 0 }; });
+  Object.keys(r.parGroupe).forEach(k => { const g = r.parGroupe[k]; g.magasins = Object.keys(g.mags).length; g.circuits = Object.keys(g.circuits).sort(); delete g.mags; });
+  Object.keys(r.parMerch).forEach(k => { const x = r.parMerch[k]; x.magasins = Object.keys(x.mags).length; delete x.mags; });
+  Object.keys(r.parMois).forEach(k => { const x = r.parMois[k]; x.magasins = Object.keys(x.mags).length; delete x.mags; });
+  r.magasins = Object.keys(r.parMag).length;
+  r.mois = Object.keys(r.parMois).sort();
+  return r;
+}
+
 // Additionne des cubes (dimensions réindexées par libellé)
 function tdbFusion(cubes) {
   const c = tdbVideCube(cubes.map(x => x.source).filter(Boolean).join(' + ')), idx = { mois: {}, mag: {}, merch: {}, q: {} };
@@ -409,4 +518,4 @@ function tdbIndicateurs(c, filtre, dico) {
   return sortie;
 }
 
-if (typeof module !== 'undefined') module.exports = { TDB_REGROUPEMENTS, tdbColisTradi, tdbRayonTradi, tdbDictionnaireTradi, tdbZone, tdbCubeTradi, tdbFormat, tdbNomActuel, tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };
+if (typeof module !== 'undefined') module.exports = { TDB_REGROUPEMENTS, tdbCubeFrigos, tdbFrigos,tdbColisTradi, tdbRayonTradi, tdbDictionnaireTradi, tdbZone, tdbCubeTradi, tdbFormat, tdbNomActuel, tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };
