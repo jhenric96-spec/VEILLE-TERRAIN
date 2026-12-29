@@ -109,3 +109,28 @@ tr.choisi { background: var(--kirene-clair); }
 .pastille { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 8px; vertical-align: middle; }
 /* FRIGOS : point de vente non visité sur la période (29/12/2026) */
 tr.non-visite td { color: var(--encre-2); }
+/* FRIGOS : galerie photos avant / après (29/12/2026) */
+.galerie { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+.visite-ph { border: 1px solid var(--filet); border-radius: var(--rayon); padding: 12px; min-width: 0; }
+.visite-tete { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.visite-ph h3 { font-size: .95rem; margin: 0; }
+.visite-ph .meta { font-size: .8rem; color: var(--encre-2); margin: 2px 0 6px; }
+.ecart { font-size: .75rem; color: var(--encre-2); background: var(--plan); border-radius: 99px; padding: 2px 8px; white-space: nowrap; }
+.ecart.court { background: #fff2cc; color: #6b4e00; }
+.equip-nom { font-size: .8rem; font-weight: 600; margin-top: 8px; }
+.paire { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 4px; }
+.paire figure, .loupe-paire figure { margin: 0; min-width: 0; }
+.paire img, .paire .photo-vide { width: 100%; aspect-ratio: 3 / 4; object-fit: contain; background: var(--plan); border-radius: 6px; display: block; cursor: zoom-in; }
+.paire img:not([src]) { animation: attente-photo 1.2s ease-in-out infinite alternate; }
+@keyframes attente-photo { from { opacity: .55; } to { opacity: 1; } }
+.photo-vide { display: flex; align-items: center; justify-content: center; font-size: .8rem; color: var(--encre-2); cursor: default; }
+.paire figcaption, .loupe-paire figcaption { font-size: .75rem; color: var(--encre-2); margin-top: 3px; text-align: center; }
+.plus { text-align: center; margin-top: 12px; }
+dialog.loupe { border: 0; border-radius: var(--rayon); padding: 12px 14px; width: min(1100px, 96vw); max-height: 96vh; }
+dialog.loupe::backdrop { background: rgba(10, 20, 40, .6); }
+.loupe-tete { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 8px; }
+.loupe-paire { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.loupe-paire img, .loupe-paire .photo-vide { width: 100%; max-height: 80vh; min-height: 200px; object-fit: contain; background: var(--plan); border-radius: 6px; display: block; }
+@media (max-width: 600px) { .galerie { grid-template-columns: 1fr; } .loupe-paire { grid-template-columns: 1fr; } .loupe-paire img { max-height: 60vh; } }
+.galerie-bilan { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; font-size: .9rem; }
+.galerie-bilan p { margin: 0; }

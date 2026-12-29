@@ -96,6 +96,7 @@ const ajoutMois = (m, k) => { const [a, n] = m.split('-').map(Number); const t =
 const ecartMois = (a, b) => { const [x, y] = a.split('-').map(Number), [u, v] = b.split('-').map(Number); return (u * 12 + v) - (x * 12 + y); };
 const casse = s => String(s || '').toLowerCase().replace(/(^|[\s'-])(\p{L})/gu, (t, a, b) => a + b.toUpperCase());
 const casseNom = s => (/^(TRADI\.|HORECA|[A-Z]{2,4})$/.test(String(s)) ? String(s) : casse(s));   // sigles gardés : KFC, TRADI., HORECA
+const nomPdv = s => casse(s).replace(/\b(Kfc|Hlm|Zac|Kpc)\b/g, m => m.toUpperCase());   // noms de points de vente : sigles gardés
 // En jus nectar, Présséa = la gamme 1L, distincte de Présséa 1L 100 %
 const nomMarque = (m, rayon) => (rayon === 'JUS NECTAR' && m === 'PRESSEA' ? 'Présséa 1L' : { KIRENE: 'Kirène', PRESSEA: 'Présséa', 'PRESSEA 100%': 'Présséa 1L 100%', SEO: 'Séo', 'CASAMANCAISE LE JUS': 'Casamançaise Le Jus', CASAMANCAISE: 'Casamançaise', "CANDY'UP": "Candy'Up", '3X': '3X' }[m] || casse(m));
 // Libellés affichés des rayons (demande du 24/12/2026) ; les clés des données ne changent pas
@@ -166,6 +167,7 @@ async function charger(annees) {
     manquantes.forEach(a => E.annees.add(a));
     E.disponibles = j.disponibles || [];
     E.dico = j.dico || [];
+    E.galerie = j.galerie || [];   // page FRIGOS : visites de l'application avec photos
     E.cube = tdbFusion(Object.values(E.cubes));
     E.maj = new Date();
   } finally { E.chargement = false; etat(); }
@@ -226,12 +228,12 @@ function barreFiltres(du, au, chiffres) {
 
 /* ---------- Pages GMS / TRADI. : chaque page garde ses données et ses filtres ---------- */
 const PG = () => PAGES[E.page];
-const ETAT_PAGE = ['cubes', 'annees', 'disponibles', 'dico', 'cube', 'maj', 'canal', 'enseigne', 'magasin', 'rayon', 'references'];
+const ETAT_PAGE = ['cubes', 'annees', 'disponibles', 'dico', 'galerie', 'cube', 'maj', 'canal', 'enseigne', 'magasin', 'rayon', 'references'];
 function changerPage(p) {
   if (p === E.page || !PAGES[p] || E.chargement) return;
   E.memo[E.page] = Object.fromEntries(ETAT_PAGE.map(k => [k, E[k]]));
   E.page = p;
-  Object.assign(E, E.memo[p] || { cubes: {}, annees: new Set(), disponibles: [], dico: [], cube: null, maj: null, canal: '', enseigne: '', magasin: '', rayon: '', references: [] });
+  Object.assign(E, E.memo[p] || { cubes: {}, annees: new Set(), disponibles: [], dico: [], galerie: [], cube: null, maj: null, canal: '', enseigne: '', magasin: '', rayon: '', references: [] });
   try { sessionStorage.setItem('tdb-page', p); } catch (e) { /* navigation privée */ }
   marquerOnglets();
   if (E.cube) { etat(); actualiser(); return; }
@@ -607,6 +609,89 @@ function actualiser() {
   colorerFleches(main);
 }
 
+/* ---------- Galerie photos avant / après (page FRIGOS, 29/12/2026) ----------
+   Visites de l'application (l'historique Kobo n'a pas de lien vers les photos), les plus récentes d'abord, filtrées
+   comme la page. Miniatures demandées au serveur (action photoFrigo) au fur et à mesure, 6 à la fois, gardées en mémoire. */
+const PHOTOS_TDB = new Map(), FILE_PHOTOS = [];
+let photosEnCours = 0;
+const ECART_COURT_S = 180;   // même seuil que le suivi terrain (SUIVI_ECART_PHOTOS_S)
+function photoSuivante() { while (photosEnCours < 6 && FILE_PHOTOS.length) { photosEnCours++; FILE_PHOTOS.shift()(); } }
+function photoFrigo(id, taille) {
+  const k = id + '|' + taille;
+  if (!PHOTOS_TDB.has(k)) PHOTOS_TDB.set(k, new Promise((res, rej) => {
+    FILE_PHOTOS.push(() => fetch(E.config.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'photoFrigo', jeton: E.config.cle, id, taille }) })
+      .then(r => r.json()).then(j => { if (!j.ok) throw new Error(j.erreur || 'refus du serveur'); res(j.data); })
+      .catch(err => { PHOTOS_TDB.delete(k); rej(err); })
+      .finally(() => { photosEnCours--; photoSuivante(); }));
+    photoSuivante();
+  }));
+  return PHOTOS_TDB.get(k);
+}
+const nomEquip = q => `${q.type === 'FRIGO' ? 'Frigo' : 'Can cooler'} ${q.num}`;
+const dateLongue = j => { const [a, m, d] = String(j).split('-'); return a && m && d ? `${Number(d)} ${MOIS_LONGS[Number(m) - 1]} ${a}` : j; };
+const dureeTxt = s => (s < 60 ? `${Math.round(s)} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${String(Math.round(s % 3600 / 60)).padStart(2, '0')}`);
+// Image chargée à la demande ; emplacement gris tant qu'elle arrive
+function imagePhoto(id, alt, taille, surClic) {
+  if (!id) return el('div', { class: 'photo-vide' }, 'Photo manquante');
+  const img = el('img', { alt, 'data-photo': id, 'data-taille': String(taille) });
+  if (surClic) { img.tabIndex = 0; img.addEventListener('click', surClic); img.addEventListener('keydown', ev => { if (ev.key === 'Enter') surClic(); }); }
+  return img;
+}
+function chargerPhotos(racine) {
+  racine.querySelectorAll('img[data-photo]:not([src])').forEach(img => photoFrigo(img.dataset.photo, Number(img.dataset.taille)).then(src => { img.src = src; })
+    .catch(() => img.replaceWith(el('div', { class: 'photo-vide' }, 'Photo indisponible'))));
+}
+// Agrandissement : avant et après côte à côte, en grand
+function loupe(v, q) {
+  const dlg = el('dialog', { class: 'loupe', 'aria-label': `${nomPdv(v.nom)} · ${nomEquip(q)}` },
+    el('div', { class: 'loupe-tete' }, el('div', {}, el('strong', {}, nomPdv(v.nom)), el('span', { class: 'discret' }, ` · ${nomEquip(q)} · ${dateLongue(v.date)}`)),
+      el('button', { class: 'basculer', onclick: () => dlg.close() }, 'Fermer')),
+    el('div', { class: 'loupe-paire' }, ['avant', 'apres'].map(mo => el('figure', {}, imagePhoto(q[mo], `${nomEquip(q)} ${mo === 'avant' ? 'avant' : 'après'}`, 1600),
+      el('figcaption', {}, mo === 'avant' ? 'AVANT réaménagement' : 'APRÈS réaménagement')))));
+  dlg.addEventListener('click', ev => { if (ev.target === dlg) dlg.close(); });
+  dlg.addEventListener('close', () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  chargerPhotos(dlg);
+}
+function carteGalerie(du, au, periodeTxt) {
+  const toutes = (E.galerie || []).filter(v => v.mois >= du && v.mois <= au && (!E.canal || v.circuit === E.canal) && (!E.enseigne || v.groupe === E.enseigne) && (!E.magasin || v.nom === E.magasin));
+  const courte = v => v.ecart !== null && v.ecart < ECART_COURT_S, nCourt = toutes.filter(courte).length, nEcart = toutes.filter(v => v.ecart !== null).length;
+  if (!nCourt) E.filtreGalerie = '';
+  const visites = E.filtreGalerie === 'court' ? toutes.filter(courte) : toutes;
+  const cg = carte('Photos avant / après', `${nombre(toutes.length)} visite${toutes.length > 1 ? 's' : ''} avec photos · ${periodeTxt} · les plus récentes d'abord · cliquez une photo pour l'agrandir`, { large: true, id: 'frigos-galerie' });
+  E.nGalerie = E.nGalerie || 6;
+  if (nEcart) {
+    const ecarts = toutes.filter(v => v.ecart !== null).map(v => v.ecart).sort((a, b) => a - b), med = ecarts[Math.floor(ecarts.length / 2)];
+    cg.corps.append(el('div', { class: 'galerie-bilan' },
+      el('p', {}, el('b', {}, `${nombre(nCourt)} visite${nCourt > 1 ? 's' : ''} sur ${nombre(nEcart)}`), ` avec moins de ${ECART_COURT_S / 60} minutes entre la photo avant et la photo après · écart médian : ${dureeTxt(med)}`),
+      nCourt ? el('div', { class: 'vues', role: 'group', 'aria-label': 'Visites affichées' }, [['', 'Toutes'], ['court', `À vérifier (${nombre(nCourt)})`]].map(([k, t]) =>
+        el('button', { class: 'basculer', 'aria-pressed': String((E.filtreGalerie || '') === k), onclick: () => { E.filtreGalerie = k; E.nGalerie = 6; actualiser(); } }, t))) : null));
+  }
+  if (!visites.length) {
+    cg.corps.append(el('p', { class: 'vide' }, (E.galerie || []).length ? 'Aucune visite avec photos pour ces filtres sur la période.'
+      : 'Aucune photo pour le moment : elles arrivent avec les visites saisies dans l\'application.'));
+  } else {
+    cg.corps.append(el('div', { class: 'galerie' }, visites.slice(0, E.nGalerie).map(v => {
+      const court = v.ecart !== null && v.ecart < ECART_COURT_S;
+      return el('article', { class: 'visite-ph' },
+        el('div', { class: 'visite-tete' }, el('h3', {}, nomPdv(v.nom)),
+          v.ecart !== null ? el('span', { class: 'ecart' + (court ? ' court' : ''), title: 'Plus petit écart entre la photo avant et la photo après d\'un même équipement' },
+            `avant → après : ${dureeTxt(v.ecart)}${court ? ' · à vérifier' : ''}`) : null),
+        el('p', { class: 'meta' }, `${casseNom(v.groupe)} · ${casseNom(v.circuit)} · ${dateLongue(v.date)} · ${casse(v.merch)}`),
+        v.equipements.map(q => el('div', { class: 'equip' }, v.equipements.length > 1 ? el('div', { class: 'equip-nom' }, nomEquip(q)) : null,
+          el('div', { class: 'paire' }, ['avant', 'apres'].map(mo => el('figure', {}, imagePhoto(q[mo], `${nomPdv(v.nom)} · ${nomEquip(q)} ${mo === 'avant' ? 'avant' : 'après'}`, 640, () => loupe(v, q)),
+            el('figcaption', {}, mo === 'avant' ? 'Avant' : 'Après')))))));
+    })));
+    if (visites.length > E.nGalerie) cg.corps.append(el('div', { class: 'plus' }, el('button', { class: 'basculer', onclick: () => { E.nGalerie += 6; actualiser(); } },
+      `Voir ${Math.min(6, visites.length - E.nGalerie)} visite${Math.min(6, visites.length - E.nGalerie) > 1 ? 's' : ''} de plus (${nombre(visites.length - E.nGalerie)} restantes)`)));
+    cg.corps.append(el('p', { class: 'note' }, `Photos des visites saisies dans l'application VEILLE TERRAIN ; l'historique Kobo n'a pas de lien vers ses photos. « À vérifier » : moins de ${ECART_COURT_S / 60} minutes entre la photo avant et la photo après, trop peu pour un réaménagement.`));
+  }
+  E.aDessiner.push(() => chargerPhotos(cg.corps));
+  return cg.c;
+}
+
 /* ---------- Vue FRIGOS (29/12/2026) ----------
    Les PDV audités sont tous équipés et les photos avant / après sont obligatoires (Kobo et application) : la page suit la
    couverture du parc (PDV équipés visités ou non), la fréquence de passage et le parc de frigos. PDV connus = PDV visités
@@ -630,7 +715,8 @@ function actualiserFrigos() {
   const chiffres = el('div', { class: 'chiffres', 'aria-label': 'Volume de la période' },
     chiffre('Visites', nombre(I.visites), P.visites ? `période préc. : ${nombre(P.visites)}` : '', `${periodeTxt} · ${compTxt}`),
     chiffre(PG().magasins, nombre(I.magasins), P.visites ? `période préc. : ${nombre(P.magasins)}` : '', `${periodeTxt} · ${compTxt}`));
-  const enfants = [barreFiltres(du, au, chiffres)];
+  const periodeG = periodeTxt;
+  const enfants = [barreFiltres(du, au, chiffres), el('div', { class: 'grille' }, carteGalerie(du, au, periodeG))];
   if (!H.magasins) { main.replaceChildren(...enfants, el('p', { class: 'vide' }, `Aucune visite pour ces filtres (${periodeTxt}).`)); return; }
 
   // Indicateurs clés
@@ -720,7 +806,7 @@ function actualiserFrigos() {
     [['', `Tous (${nombre(pdvTous.length)})`], ['non', `Non visités (${nombre(nNon)})`], ['oui', `Visités (${nombre(pdvTous.length - nNon)})`]].map(([v, t]) =>
       el('button', { class: 'basculer', 'aria-pressed': String(E.filtrePdv === v), onclick: () => { E.filtrePdv = v; actualiser(); } }, t))));
   const colonnes = [['nom', 'Point de vente'], ['groupe', 'Enseigne / zone'], ['circuit', 'Circuit'], ['visites', 'Visites'], ['dernier', 'Dernière visite'], ['frigos', 'Frigos'], ['cc', 'Can coolers']];
-  const fmt = { nom: casse, groupe: casseNom, circuit: casseNom, visites: nombre, dernier: nomMoisListe, frigos: nombre, cc: nombre };
+  const fmt = { nom: nomPdv, groupe: casseNom, circuit: casseNom, visites: nombre, dernier: nomMoisListe, frigos: nombre, cc: nombre };
   c5.corps.append(pdvs.length ? el('div', { class: 'tableau-wrap' }, el('table', {},
     el('thead', {}, el('tr', {}, colonnes.map(([k, t], i) => el('th', { class: i < 3 ? 'g' : null, 'aria-sort': col === k ? (E.triF.sens < 0 ? 'descending' : 'ascending') : null,
       onclick: () => { E.triF = { col: k, sens: col === k ? -E.triF.sens : (i < 3 || k === 'dernier' ? 1 : -1) }; actualiser(); } }, t)))),

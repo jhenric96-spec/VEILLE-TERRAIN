@@ -296,36 +296,43 @@ function tdbCubeTradi(entetes, lignes, dico, source, pdvs) {
    - pm|MERCHANDISER : même règle que k|PHOTOS, par merchandiser.
    pdvs (TRADI.) = { 'NOM OU CODE EN MAJUSCULES': [nom, secteur] } ; une colonne SECTEUR dans les lignes passe avant. */
 const TDB_EQUIPEMENTS = ['FRIGO', 'CAN COOLER'];
-function tdbCubeFrigos(entetes, lignes, source, circuit, pdvs) {
+// Colonnes d'un onglet ou export FRIGOS, et lecture d'une ligne : date, point de vente, enseigne / zone, merchandiser
+function tdbColonnesFrigos(entetes) {
   const e = entetes.map(x => String(x == null ? '' : x).trim()), col = k => e.indexOf(k);
-  const iDate = col('DATE'), iStart = col('start'), iMerch = col('NOM MERCHANDISEUR'), iEns = col('ENSEIGNE'), iPdv = col('POINT DE VENTE'), iSect = col('SECTEUR');
-  const iResto = e.reduce((a, x, i) => (/^RESTAURANT(\.\d+)?$/.test(x) ? a.concat(i) : a), []);
-  const iNb = { FRIGO: e.findIndex(x => /^NOMBRE DE FRIGOS/.test(x)), 'CAN COOLER': e.findIndex(x => /^NOMBRE DE CAN COOLER/.test(x)) };
+  const k = { e, iDate: col('DATE'), iStart: col('start'), iMerch: col('NOM MERCHANDISEUR'), iEns: col('ENSEIGNE'), iPdv: col('POINT DE VENTE'), iSect: col('SECTEUR'),
+    iId: col('_id'), iEcart: col('_ecart_avant_apres_s'),
+    iResto: e.reduce((a, x, i) => (/^RESTAURANT(\.\d+)?$/.test(x) ? a.concat(i) : a), []),
+    iNb: { FRIGO: e.findIndex(x => /^NOMBRE DE FRIGOS/.test(x)), 'CAN COOLER': e.findIndex(x => /^NOMBRE DE CAN COOLER/.test(x)) }, photos: {} };
   // photos[équipement][numéro] = { AVANT: [colonnes], APRES: [colonnes] } (photo Kobo ou lien _URL de l'application)
-  const photos = {};
   e.forEach((x, i) => {
     const m = x.match(/^PHOTO (FRIGO|CAN COOLER) : (\d) - (AVANT|APRES)/);
     if (!m) return;
-    const t = photos[m[1]] = photos[m[1]] || {}, p = t[m[2]] = t[m[2]] || { AVANT: [], APRES: [] };
+    const t = k.photos[m[1]] = k.photos[m[1]] || {}, p = t[m[2]] = t[m[2]] || { AVANT: [], APRES: [] };
     p[m[3]].push(i);
   });
-  const val = (l, i) => (i < 0 || tdbVide(l[i]) ? '' : String(l[i]).replace(/\s+/g, ' ').trim());
+  return k;
+}
+const tdbValF = (l, i) => (i < 0 || tdbVide(l[i]) ? '' : String(l[i]).replace(/\s+/g, ' ').trim());
+function tdbLigneFrigos(k, l, circuit, pdvs) {
+  const val = tdbValF;
+  const d = k.iDate >= 0 && !tdbVide(l[k.iDate]) && String(l[k.iDate]).trim() !== '' ? l[k.iDate] : k.iStart >= 0 ? l[k.iStart] : '';
+  let nom = '', groupe = '';
+  if (circuit === 'HORECA') { nom = k.iResto.map(i => val(l, i)).filter(Boolean)[0] || ''; groupe = val(l, k.iEns).toUpperCase() || 'NON RENSEIGNÉ'; }
+  else {
+    const brut = val(l, k.iPdv), connu = (pdvs || {})[brut.toUpperCase()];
+    nom = connu ? connu[0] : brut;
+    groupe = tdbZone(val(l, k.iSect) || (connu ? connu[1] : '')) || 'NON RENSEIGNÉ';
+  }
+  return { date: d, mois: tdbMois(d), nom: nom.toUpperCase(), groupe, merch: val(l, k.iMerch).toUpperCase() || 'NON RENSEIGNÉ' };
+}
+function tdbCubeFrigos(entetes, lignes, source, circuit, pdvs) {
+  const K = tdbColonnesFrigos(entetes), iNb = K.iNb, photos = K.photos, val = tdbValF;
   const c = tdbVideCube(source), idx = { mois: {}, mag: {}, merch: {}, q: {} };
   const index = (dim, cle, v) => { if (!(cle in idx[dim])) { idx[dim][cle] = c[dim].length; c[dim].push(v); } return idx[dim][cle]; };
   const visites = {}, faits = {}, posees = {};
   lignes.forEach(l => {
-    const d = iDate >= 0 && !tdbVide(l[iDate]) && String(l[iDate]).trim() !== '' ? l[iDate] : iStart >= 0 ? l[iStart] : '';
-    const mois = tdbMois(d);
-    let nom = '', groupe = '';
-    if (circuit === 'HORECA') { nom = iResto.map(i => val(l, i)).filter(Boolean)[0] || ''; groupe = val(l, iEns).toUpperCase() || 'NON RENSEIGNÉ'; }
-    else {
-      const brut = val(l, iPdv), connu = (pdvs || {})[brut.toUpperCase()];
-      nom = connu ? connu[0] : brut;
-      groupe = tdbZone(val(l, iSect) || (connu ? connu[1] : '')) || 'NON RENSEIGNÉ';
-    }
+    const x = tdbLigneFrigos(K, l, circuit, pdvs), mois = x.mois, nom = x.nom, groupe = x.groupe, merch = x.merch;
     if (!mois || !nom) return;
-    nom = nom.toUpperCase();
-    const merch = val(l, iMerch).toUpperCase() || 'NON RENSEIGNÉ';
     const mi = index('mois', mois, mois), gi = index('mag', nom, [nom, groupe, circuit]);
     const vk = mi + '|' + gi + '|' + index('merch', merch, merch);
     visites[vk] = (visites[vk] || 0) + 1;
@@ -351,6 +358,32 @@ function tdbCubeFrigos(entetes, lignes, source, circuit, pdvs) {
   });
   return tdbSortie(c, visites, faits, posees);
 }
+/* Galerie (29/12/2026) : visites de l'application avec leurs photos (identifiants Drive), par équipement déclaré.
+   [{ id, date 'AAAA-MM-JJ', mois, nom, groupe, circuit, merch, ecart (s, plus petit écart avant / après), equipements:
+   [{ type, num, avant, apres }] }]. L'historique Kobo n'a pas de lien vers les photos. */
+function tdbVisitesFrigos(entetes, lignes, circuit, pdvs) {
+  const K = tdbColonnesFrigos(entetes), res = [];
+  const idDe = v => (String(v || '').match(/\/d\/([A-Za-z0-9_-]{20,})/) || String(v || '').match(/[?&]id=([A-Za-z0-9_-]{20,})/) || [])[1] || '';
+  const jour = v => (v instanceof Date ? (isNaN(v) ? '' : v.getFullYear() + '-' + ('0' + (v.getMonth() + 1)).slice(-2) + '-' + ('0' + v.getDate()).slice(-2)) : (String(v || '').match(/^\d{4}-\d{2}-\d{2}/) || [''])[0]
+    || String(v || '').replace(/^(\d{2})\/(\d{2})\/(\d{4}).*$/, '$3-$2-$1').slice(0, 10));
+  lignes.forEach(l => {
+    const x = tdbLigneFrigos(K, l, circuit, pdvs);
+    if (!x.mois || !x.nom) return;
+    const equipements = [];
+    TDB_EQUIPEMENTS.forEach(t => {
+      const n = Math.min(4, tdbNombre(tdbValF(l, K.iNb[t])) || 0), p = K.photos[t] || {};
+      for (let k = 1; k <= n; k++) {
+        const ph = p[k] || { AVANT: [], APRES: [] }, id = mo => ph[mo].map(i => idDe(l[i])).filter(Boolean)[0] || '';
+        equipements.push({ type: t, num: k, avant: id('AVANT'), apres: id('APRES') });
+      }
+    });
+    if (!equipements.some(q => q.avant || q.apres)) return;
+    const ec = K.iEcart >= 0 ? tdbNombre(l[K.iEcart]) : NaN;
+    res.push({ id: K.iId >= 0 ? tdbValF(l, K.iId) : '', date: jour(x.date), mois: x.mois, nom: x.nom, groupe: x.groupe, circuit, merch: x.merch, ecart: ec >= 0 ? ec : null, equipements });
+  });
+  return res.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
+}
+
 /* Indicateurs FRIGOS d'un cube filtré (même filtre que tdbIndicateurs). Taux = oui ÷ n. Parc = dernier nombre relevé
    dans chaque point de vente sur la période (moyenne arrondie du dernier mois s'il y a eu plusieurs visites). */
 function tdbFrigos(c, filtre) {
@@ -518,4 +551,4 @@ function tdbIndicateurs(c, filtre, dico) {
   return sortie;
 }
 
-if (typeof module !== 'undefined') module.exports = { TDB_REGROUPEMENTS, tdbCubeFrigos, tdbFrigos,tdbColisTradi, tdbRayonTradi, tdbDictionnaireTradi, tdbZone, tdbCubeTradi, tdbFormat, tdbNomActuel, tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };
+if (typeof module !== 'undefined') module.exports = { TDB_REGROUPEMENTS, tdbCubeFrigos, tdbFrigos, tdbVisitesFrigos,tdbColisTradi, tdbRayonTradi, tdbDictionnaireTradi, tdbZone, tdbCubeTradi, tdbFormat, tdbNomActuel, tdbDicoFusion, tdbCube, tdbFusion, tdbParAnnee, tdbIndicateurs, tdbDictionnaire, tdbMarque, TDB_SIAGRO, TDB_VERSION };
