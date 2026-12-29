@@ -696,7 +696,7 @@ function carteGalerie(du, au, periodeTxt) {
    Les PDV audités sont tous équipés et les photos avant / après sont obligatoires (Kobo et application) : la page suit la
    couverture du parc (PDV équipés visités ou non), la fréquence de passage et le parc de frigos. PDV connus = PDV visités
    au moins une fois depuis le début de l'historique jusqu'à la fin de la période (mêmes filtres). Calculs : tdbFrigos. */
-const COULEUR_CIRCUIT = { 'TRADI.': '#044ADB', HORECA: '#00b894' };
+const COULEUR_CIRCUIT = { GMS: '#8e44ad', 'TRADI.': '#044ADB', HORECA: '#00b894' };
 const unDec = v => (v === null || v === undefined || !isFinite(v) ? '–' : (Math.round(v * 10) / 10).toLocaleString('fr-FR'));
 const tauxQ = a => (a && a.n ? Math.round(a.oui / a.n * 1000) / 10 : null);
 const couverture = (X, H) => (H.magasins ? Math.round(X.magasins / H.magasins * 1000) / 10 : null);
@@ -734,7 +734,7 @@ function actualiserFrigos() {
 
   // 1 et 2. Visites et couverture par mois, par circuit (12 derniers mois)
   const mois12 = Array.from({ length: 12 }, (_, i) => ajoutMois(au, i - 11)).filter(m => m >= debut);
-  const circuits = ['TRADI.', 'HORECA'].filter(c => Object.values(H.parMag).some(p => p.circuit === c));
+  const circuits = ['GMS', 'TRADI.', 'HORECA'].filter(c => Object.values(H.parMag).some(p => p.circuit === c));
   const parCircuit = circuits.map(c => {
     const f = Object.assign(filtre(mois12[0], au), { canaux: [c] }), X = tdbFrigos(E.cube, f), Hc = tdbFrigos(E.cube, Object.assign(filtre(debut, au), { canaux: [c] }));
     const connus = m => Object.values(Hc.parMag).filter(p => p.premier <= m).length;
@@ -765,7 +765,7 @@ function actualiserFrigos() {
     r.couv = r.connus ? Math.round(r.vus / r.connus * 1000) / 10 : null; r.pass = r.vus ? r.visites / r.vus : null;
     return r;
   }).sort((a, b) => b.couv - a.couv || b.connus - a.connus);
-  const c3 = carte('Couverture par enseigne / zone', `Enseignes HORECA et zones TRADI. · ${periodeTxt}`, { id: 'frigos-groupes' });
+  const c3 = carte('Couverture par enseigne / zone', `Enseignes GMS et HORECA, zones TRADI. · ${periodeTxt}`, { id: 'frigos-groupes' });
   avecVues(c3, [
     { nom: 'Graphique', dessiner: corps => { barres(corps, groupes.map(g => ({ libelle: casseNom(g.groupe), cle: g.groupe, valeur: g.couv, accent: true,
       detail: `${nombre(g.vus)} PDV visités sur ${nombre(g.connus)} · ${nombre(g.visites)} visites` })), { titre: 'Couverture par enseigne / zone',

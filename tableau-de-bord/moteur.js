@@ -294,13 +294,16 @@ function tdbCubeTradi(entetes, lignes, dico, source, pdvs) {
    - k|PHOTOS : n = visites avec au moins un équipement, oui = photos AVANT et APRÈS de chaque équipement déclaré
      (4 au plus, comme le questionnaire), somme = photos prises ; k|PHOTOS ATTENDUES : somme = photos demandées ;
    - pm|MERCHANDISER : même règle que k|PHOTOS, par merchandiser.
-   pdvs (TRADI.) = { 'NOM OU CODE EN MAJUSCULES': [nom, secteur] } ; une colonne SECTEUR dans les lignes passe avant. */
+   pdvs (TRADI.) = { 'NOM OU CODE EN MAJUSCULES': [nom, secteur] } ; une colonne SECTEUR dans les lignes passe avant.
+   GMS (30/12/2026 : relevé « Équipements » de GMS - AUDIT et de Kobo) : magasin = MAGASIN, groupe = ENSEIGNE ; les visites
+   sans frigo ni can cooler sont ignorées (magasins non équipés, hors du parc). */
 const TDB_EQUIPEMENTS = ['FRIGO', 'CAN COOLER'];
 // Colonnes d'un onglet ou export FRIGOS, et lecture d'une ligne : date, point de vente, enseigne / zone, merchandiser
 function tdbColonnesFrigos(entetes) {
   const e = entetes.map(x => String(x == null ? '' : x).trim()), col = k => e.indexOf(k);
   const k = { e, iDate: col('DATE'), iStart: col('start'), iMerch: col('NOM MERCHANDISEUR'), iEns: col('ENSEIGNE'), iPdv: col('POINT DE VENTE'), iSect: col('SECTEUR'),
     iId: col('_id'), iEcart: col('_ecart_avant_apres_s'),
+    iMag: e.reduce((a, x, i) => (x === 'MAGASIN' ? a.concat(i) : a), []), iEnsT: e.reduce((a, x, i) => (x === 'ENSEIGNE' ? a.concat(i) : a), []),
     iResto: e.reduce((a, x, i) => (/^RESTAURANT(\.\d+)?$/.test(x) ? a.concat(i) : a), []),
     iNb: { FRIGO: e.findIndex(x => /^NOMBRE DE FRIGOS/.test(x)), 'CAN COOLER': e.findIndex(x => /^NOMBRE DE CAN COOLER/.test(x)) }, photos: {} };
   // photos[équipement][numéro] = { AVANT: [colonnes], APRES: [colonnes] } (photo Kobo ou lien _URL de l'application)
@@ -318,6 +321,7 @@ function tdbLigneFrigos(k, l, circuit, pdvs) {
   const d = k.iDate >= 0 && !tdbVide(l[k.iDate]) && String(l[k.iDate]).trim() !== '' ? l[k.iDate] : k.iStart >= 0 ? l[k.iStart] : '';
   let nom = '', groupe = '';
   if (circuit === 'HORECA') { nom = k.iResto.map(i => val(l, i)).filter(Boolean)[0] || ''; groupe = val(l, k.iEns).toUpperCase() || 'NON RENSEIGNÉ'; }
+  else if (circuit === 'GMS') { nom = k.iMag.map(i => val(l, i)).filter(Boolean)[0] || ''; groupe = (k.iEnsT.map(i => val(l, i)).filter(Boolean)[0] || '').toUpperCase() || 'NON RENSEIGNÉ'; }
   else {
     const brut = val(l, k.iPdv), connu = (pdvs || {})[brut.toUpperCase()];
     nom = connu ? connu[0] : brut;
@@ -333,6 +337,8 @@ function tdbCubeFrigos(entetes, lignes, source, circuit, pdvs) {
   lignes.forEach(l => {
     const x = tdbLigneFrigos(K, l, circuit, pdvs), mois = x.mois, nom = x.nom, groupe = x.groupe, merch = x.merch;
     if (!mois || !nom) return;
+    // GMS : le relevé fait partie de l'audit de tous les magasins ; seuls ceux qui ont un frigo ou un can cooler forment le parc
+    if (circuit === 'GMS' && !TDB_EQUIPEMENTS.some(t => tdbNombre(val(l, iNb[t])) > 0)) return;
     const mi = index('mois', mois, mois), gi = index('mag', nom, [nom, groupe, circuit]);
     const vk = mi + '|' + gi + '|' + index('merch', merch, merch);
     visites[vk] = (visites[vk] || 0) + 1;
