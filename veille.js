@@ -210,16 +210,16 @@ const Veille = (() => {
     await chargerReferentiels();
     const fiche = await DB.lire(id);
     fiche.equip = fiche.equip || { frigos: '', canCoolers: '', photos: {}, liens: {} };   // visites créées avant l'étape Équipements
-    // Brouillon rouvert : la position enregistrée (peut-être prise ailleurs ou il y a longtemps) est effacée et reprise sur place
+    // Brouillon rouvert (30/12/2026) : la position prise au magasin est gardée (l'effacer la faisait reprendre là où se
+    // trouvait le téléphone à la réouverture). Capturée seulement si absente ; l'écart au magasin reste signalé.
     const brouillon = !nouvelleVisite && fiche.statut === 'brouillon';
-    if (brouillon && fiche.valeurs.GPS) { fiche.valeurs.GPS = ''; delete fiche.lieu; await DB.mettre(fiche); }
     const cat = (await Recensement.catalogue()).filter(p => p.STATUT !== 'EXCLU' && p.ID && !String(p.ID).startsWith('(') && actif(p));
     V = { fiche, cat, parId: Object.fromEntries(cat.map(p => [p.ID, p])), etape: 0, montrer: false, mini: await Recensement.miniatures() };
     if (fiche.ia && iaActive()) CATEGORIES.forEach(c => appliquerIA(fiche, c, V.parId));   // analyses arrivées visite fermée
     V.gpsAnciens = await positionsPrecedentes(fiche.id);
     history.pushState({ vue: 'veille' }, '');
     construire();
-    if (nouvelleVisite || brouillon) capturerGps();
+    if ((nouvelleVisite || brouillon) && !fiche.valeurs.GPS) capturerGps();
   }
 
   function sauver() {
@@ -1082,7 +1082,9 @@ const Veille = (() => {
     if (!b || b.tagName === 'INPUT') return;
     const f = V.fiche, v = b.dataset.v;
     switch (b.dataset.act) {
-      case 'gps': capturerGps(); return;
+      case 'gps':
+        if (f.valeurs.GPS && !confirm('Remplacer la position enregistrée par la position actuelle ?\n\nOK seulement si vous êtes dans le magasin.')) return;
+        capturerGps(); return;
       case 'merch': f.valeurs.MERCH = v; break;
       case 'magasin': choisirMagasin(v); return;
       case 'changer-magasin':
@@ -1273,7 +1275,7 @@ const Veille = (() => {
       navigator.geolocation.clearWatch(id); clearTimeout(limite);
       if (!V || V.fiche !== fiche) return;
       V.gpsMsg = '';
-      if (meilleur) { fiche.valeurs.GPS = meilleur; sauver(); } else toast(msg || 'Position introuvable');
+      if (meilleur) { fiche.valeurs.GPS = meilleur; fiche.valeurs.GPS_LE = maintenant(); sauver(); } else toast(msg || 'Position introuvable : réessayez à l\'extérieur, loin des murs');
       majGps();
       if (meilleur) chercherLieu();
     };
@@ -1287,9 +1289,14 @@ const Veille = (() => {
       if (!meilleur || c.accuracy < Number(meilleur.split(' ')[3])) meilleur = `${c.latitude} ${c.longitude} ${c.altitude || 0} ${c.accuracy}`;
       if (V && V.fiche === fiche) { V.gpsMsg = `Affinage… ±${Math.round(c.accuracy)} m`; majGps(); }
       if (c.accuracy <= 15) fin();
-    }, err => fin(err.code === 1 ? 'Autorisez l\'accès à la position dans le navigateur' : 'Position introuvable : réessayez à l\'extérieur'),
-    { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
-    const limite = setTimeout(() => fin(), 30000);
+    }, err => { if (err.code === 1) fin('Autorisez l\'accès à la position dans le navigateur'); else if (err.code !== 3) fin(); },
+    { enableHighAccuracy: true, maximumAge: 0, timeout: 90000 });
+    // Hors ligne, le premier relevé peut être lent : position à ±50 m acceptée après 30 s, sinon attente jusqu'à 90 s
+    const attendre = () => {
+      if ((meilleur && Number(meilleur.split(' ')[3]) <= 50) || Date.now() - debut >= 90000) fin();
+      else limite = setTimeout(attendre, 5000);
+    };
+    let limite = setTimeout(attendre, 30000);
   }
 
   /* ----- Fin de visite ----- */
@@ -1368,7 +1375,7 @@ const Veille = (() => {
     const visite = {
       _id: f.id, DATE: f.valeurs.DATE, SOUMIS_LE: f.finaliseLe || '', APPAREIL: f.appareil || '', MERCHANDISEUR: nomMerch(f.valeurs.MERCH),
       CANAL: m.chemin[0] || '', ENSEIGNE: m.chemin[1] || '', MAGASIN: m.nom, MAGASIN_CODE: f.valeurs.MAGASIN,
-      LATITUDE: Number(lat) || '', LONGITUDE: Number(lon) || '', PRECISION_GPS: Number(acc) || '',
+      LATITUDE: Number(lat) || '', LONGITUDE: Number(lon) || '', PRECISION_GPS: Number(acc) || '', POSITION_PRISE_LE: f.valeurs.GPS ? f.valeurs.GPS_LE || '' : '',
       DEPARTEMENT: lieu.departement || '', COMMUNE: lieu.commune || '', QUARTIER: lieu.quartier || '', ADRESSE: lieu.adresse || '',
       NB_REFS_PRESENTES: lignes.filter(([, l]) => l.present === true).length, NB_HORS_CATALOGUE: f.inconnus.length,
       CATEGORIES_ABSENTES: CATEGORIES.filter(c => f.absentes[c]).join(', '),

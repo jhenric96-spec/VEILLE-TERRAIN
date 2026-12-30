@@ -3,7 +3,7 @@
    et envoyées vers une Google Sheet (serveur/Code.gs) quand le réseau est là. */
 'use strict';
 
-const VERSION_APP = '2.12.3';
+const VERSION_APP = '2.13.0';
 const AGE_MAX_HISTORIQUE_JOURS = 120;
 const VERSION_SERVEUR_MIN = 2.0;   // version minimale de serveur/Code.gs (magasins, appareils, prix du marché)
 const TYPES_META = new Set(['start', 'end', 'today', 'deviceid', 'username', 'phonenumber', 'audit', 'calculate', 'begin_group', 'end_group', 'begin_repeat', 'end_repeat']);
@@ -366,9 +366,12 @@ function ligneExport(F, fiche) {
     const vus = Object.keys(vals).filter(n => vis[n] && !vide(fiche.valeurs[n]));
     identiques = vus.length ? Math.round(100 * vus.filter(n => String(fiche.valeurs[n]) === String(vals[n])).length / vus.length) : '';
   }
+  const geoChamp = F.champs.find(c => c.t === 'geopoint');
   Object.entries({ _id: fiche.id, _uuid: fiche.id, _submission_time: fiche.finaliseLe || '', __version__: F.version || '',
     _soumis_le: fiche.finaliseLe || '', _appareil: fiche.appareil || '',
     _ecart_avant_apres_s: ecartAvantApres(F, fiche, vis),
+    _position_prise_le: geoChamp && fiche.positionLe && fiche.positionLe.position === fiche.valeurs[geoChamp.n] ? fiche.positionLe.le : '',
+    _distance_pdv_m: (ecartPointDeVente(F, fiche) || { m: '' }).m,
     _prix_inhabituels: F.champs.filter(c => vis[c.n] && prixInhabituel(c, fiche.valeurs[c.n]))
       .map(c => `${String(c.l).replace(/^PRIX\s+/i, '')} : ${fiche.valeurs[c.n]} F (${texteHabituel(c)})`).join(' ; '),
     ...(RAPPEL_ACTIF ? { _rappel_depuis: r ? r.date || '' : '', _identiques_rappel_pct: identiques } : {}) })
@@ -736,6 +739,7 @@ async function appliquerListes() {
   const produits = (await DB.diversLire('produits')) || null;
   const listes = { produits: produits && produits.produits, merchandisers: ref.merchandisers, magasins: ref.magasins, restaurants: ref.restaurants,
     produitsTradi: produits && produits.tradi, pdvTradi: ref.pdvTradi };
+  indexerPositions(ref);
   const sig = JSON.stringify(listes);
   if (sig === signatureListes) { appliquerPrixRef(produits && produits.prix); return false; }
   const premiere = !signatureListes;
@@ -1150,14 +1154,15 @@ async function ouvrirFiche(id, nouvelle = false) {
   if (F.def.choixDebut && vide(fiche.valeurs[F.def.choixDebut])) fiche.valeurs[F.def.choixDebut] = F.listes[F.index[F.def.choixDebut].liste][0][0];
   reprendreHorsListe(F, fiche.valeurs);
   const geo = F.champs.find(c => c.t === 'geopoint');
-  // Brouillon rouvert : la localisation enregistrée est effacée et reprise sur place
+  // Brouillon rouvert (30/12/2026) : la position prise au point de vente est GARDÉE. L'effacer faisait reprendre la
+  // position là où le téléphone se trouvait à la réouverture (domicile, autre magasin) : CASINO SEA PLAZA localisé à
+  // Guédiawaye. Sans position seulement, elle est capturée ; un écart au point de vente choisi est signalé.
   const brouillon = !nouvelle && fiche.statut === 'brouillon';
-  if (geo && brouillon && fiche.valeurs[geo.n]) { fiche.valeurs[geo.n] = ''; delete fiche.lieu; await DB.mettre(fiche); }
   const autres = (await DB.tout()).filter(f => f.id !== id && f.form === fiche.form);
   E = { F, fiche, etape: 0, blocs: {}, widgets: {}, montrerManquants: false, autres, vis: {} };
   history.pushState({ vue: 'fiche' }, '');
   construireEditeur();
-  if (geo && (nouvelle || brouillon)) capturerGps(geo.n);
+  if (geo && (nouvelle || brouillon) && !fiche.valeurs[geo.n]) capturerGps(geo.n);
   else if (geo && fiche.statut !== 'envoyee') chercherLieu();
 }
 
@@ -1355,6 +1360,8 @@ function choisirCascade(K, option) {
   for (const n of K.membres) E.fiche.valeurs[n] = '';
   for (const [n, code] of option) E.fiche.valeurs[n] = code;
   synchroniserWidget(K.racine.n);
+  const geo = E.F.champs.find(c => c.t === 'geopoint');
+  if (geo) synchroniserWidget(geo.n);   // distance au point de vente choisi
   apresModification();
   return preremplir();
 }
@@ -1426,7 +1433,7 @@ function unitesAVerifier(F, fiche, vis) {
 function widgetGeo(c) {
   return h('div', { class: 'geo', 'data-geo': c.n },
     h('div', { class: 'geo-etat' }),
-    h('button', { type: 'button', class: 'btn', 'data-action': 'gps', 'data-cible': c.n }, 'Capturer la position'));
+    h('button', { type: 'button', class: 'btn', 'data-action': 'gps', 'data-cible': c.n }, 'Capturer la position ici'));
 }
 
 function widgetPhoto(c) {
@@ -1644,7 +1651,10 @@ function surClic(ev) {
     }
     return;
   }
-  if (b.dataset.action === 'gps') capturerGps(b.dataset.cible);
+  if (b.dataset.action === 'gps') {
+    if (E.fiche.valeurs[b.dataset.cible] && !confirm('Remplacer la position enregistrée par la position actuelle ?\n\nOK seulement si vous êtes dans le point de vente.')) return;
+    capturerGps(b.dataset.cible);
+  }
   if (b.dataset.action === 'conforme') {
     (E.fiche.confirme = E.fiche.confirme || {})[b.dataset.cible] = true;
     apresModification();
@@ -1711,6 +1721,10 @@ function majGeo(n, el) {
       return o1 && o2 && o1 !== o2 && distance(lat, lon, a, b) < 15;
     });
     if (proche) lignes.push(h('div', { class: 'avert' }, `Position identique à la fiche « ${resume(E.F, proche).titre} ». Le GPS n'a peut-être pas été actualisé : recapturez sur place.`));
+    const ec = ecartPointDeVente(E.F, E.fiche);
+    if (ec && ec.loin) lignes.push(h('div', { class: 'avert' }, `Position à ${texteDistance(ec.m)} de « ${ec.nom} ». Si vous êtes dans ce point de vente, touchez « Capturer la position ici ».`));
+    else if (ec) lignes.push(h('div', { class: 'discret' }, `✓ À ${texteDistance(ec.m)} du point de vente`));
+    if (E.fiche.positionLe && E.fiche.positionLe.position === v) lignes.push(h('div', { class: 'discret' }, `Prise le ${new Date(E.fiche.positionLe.le).toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`));
   } else if (!E.gps) lignes.push(h('div', { class: 'discret' }, 'Aucune position enregistrée.'));
   if (v) {
     const l = E.fiche.lieu && E.fiche.lieu.position === v ? E.fiche.lieu : null;
@@ -1750,6 +1764,42 @@ function distance(a1, o1, a2, o2) {
   return Math.sqrt(x * x + y * y) * R;
 }
 
+// Contrôle hors ligne de la position (30/12/2026) : coordonnées du point de vente choisi, tirées des listes déjà
+// enregistrées sur le téléphone (onglets Magasins, Restaurants, Points de vente TRADI). Écart > 1 km (au-delà de la
+// précision) : signalé à l'écran et confirmé à « Terminer » ; la distance part au serveur (_distance_pdv_m).
+const ECART_PDV_MAX_M = 1000;
+let POSITIONS_REF = {};
+function indexerPositions(ref) {
+  const par = (liste, cle) => {
+    const m = new Map();
+    for (const x of liste || []) {
+      const k = x && x.lat && x.lon && cle(x);
+      if (!k) continue;
+      const deja = m.get(k);
+      // Même nom, positions différentes (> 300 m) : ambigu, pas de contrôle
+      m.set(k, deja === undefined ? [x.lat, x.lon] : deja && distance(deja[0], deja[1], x.lat, x.lon) < 300 ? deja : null);
+    }
+    return m;
+  };
+  const tradi = par(ref.pdvTradi, p => String(p.code || ''));
+  POSITIONS_REF = { gms: par(ref.magasins, m => cleLib(libListe(m.magasin))), horeca: par(ref.restaurants, r => cleLib(libListe(r.restaurant))),
+    tradi, tradi_frigos: tradi };
+}
+function ecartPointDeVente(F, fiche) {
+  const geo = F.champs.find(c => c.t === 'geopoint'), pos = geo && fiche.valeurs[geo.n];
+  const o = pos && optionCascade(F, fiche.valeurs), m = POSITIONS_REF[F.cle];
+  if (!o || o.hors || !m) return null;
+  const [, code, nom] = o[o.length - 1];
+  const g = m.get(F.cle === 'tradi' || F.cle === 'tradi_frigos' ? String(code) : cleLib(nom));
+  if (!g) return null;
+  const [lat, lon, , acc] = String(pos).split(' ').map(Number);
+  if (!lat || !lon) return null;
+  const d = Math.round(distance(lat, lon, g[0], g[1]));
+  return { m: d, nom, loin: d - (acc || 0) > ECART_PDV_MAX_M };
+}
+const texteDistance = m => (m >= 1000 ? `${(m / 1000).toFixed(1).replace('.', ',')} km` : `${m} m`);
+
+const GPS_DELAI_MAX_MS = 90000;
 function capturerGps(n) {
   if (!navigator.geolocation) return toast('GPS indisponible sur cet appareil');
   const ficheId = E.fiche.id;
@@ -1763,7 +1813,8 @@ function capturerGps(n) {
     navigator.geolocation.clearWatch(id); clearTimeout(limite);
     if (!E || E.fiche.id !== ficheId) return;
     E.gps = null;
-    if (meilleur) { definir(n, meilleur); chercherLieu(); } else { synchroniserWidget(n); toast(msg || 'Position introuvable'); }
+    if (meilleur) { E.fiche.positionLe = { position: meilleur, le: maintenant() }; definir(n, meilleur); chercherLieu(); }
+    else { synchroniserWidget(n); toast(msg || 'Position introuvable : réessayez à l\'extérieur, loin des murs'); }
   };
   // maximumAge: 0 force une nouvelle mesure (évite les positions en cache constatées sous Kobo).
   const id = navigator.geolocation.watchPosition(p => {
@@ -1776,9 +1827,15 @@ function capturerGps(n) {
     if (!meilleur || c.accuracy < Number(meilleur.split(' ')[3])) meilleur = `${c.latitude} ${c.longitude} ${c.altitude || 0} ${c.accuracy}`;
     if (E && E.fiche.id === ficheId && E.gps) { E.gps.msg = `Affinage… ±${Math.round(c.accuracy)} m`; synchroniserWidget(n); }
     if (c.accuracy <= 15) fin();
-  }, err => fin(err.code === 1 ? 'Autorisez l\'accès à la position dans le navigateur' : 'Position introuvable : réessayez à l\'extérieur'),
-  { enableHighAccuracy: true, maximumAge: 0, timeout: 30000 });
-  const limite = setTimeout(() => fin(), 30000);
+  }, err => { if (err.code === 1) fin('Autorisez l\'accès à la position dans le navigateur'); else if (err.code !== 3) fin(); },
+  { enableHighAccuracy: true, maximumAge: 0, timeout: GPS_DELAI_MAX_MS });
+  // Hors ligne, le premier relevé peut être lent (pas d'aide du réseau) : position correcte (±50 m) acceptée après 30 s,
+  // sinon l'attente continue jusqu'à 90 s.
+  const attendre = () => {
+    if ((meilleur && Number(meilleur.split(' ')[3]) <= 50) || Date.now() - debut >= GPS_DELAI_MAX_MS) fin();
+    else limite = setTimeout(attendre, 5000);
+  };
+  let limite = setTimeout(attendre, 30000);
 }
 
 /* ---------- Photos ---------- */
@@ -1836,6 +1893,17 @@ async function terminer() {
       return;
     }
     fiche.prixConfirmes = Object.assign(fiche.prixConfirmes || {}, Object.fromEntries(inhab.map(c => [c.n, String(fiche.valeurs[c.n])])));
+  }
+  const ec = ecartPointDeVente(F, fiche), geo = F.champs.find(c => c.t === 'geopoint');
+  if (ec && ec.loin && fiche.distanceConfirmee !== fiche.valeurs[geo.n]) {
+    if (!confirm(`La position enregistrée est à ${texteDistance(ec.m)} de « ${ec.nom} ».\n\nOK = je suis bien dans ce point de vente, terminer quand même.\nAnnuler = revenir à la position.`)) {
+      allerEtape(geo.section);
+      const bloc = E.blocs[geo.n];
+      if (bloc) setTimeout(() => bloc.scrollIntoView({ block: 'center', behavior: 'smooth' }), 50);
+      toast('Dans le point de vente, touchez « Capturer la position ici »', 5000);
+      return;
+    }
+    fiche.distanceConfirmee = fiche.valeurs[geo.n];
   }
   fiche.valeurs.end = maintenant();
   fiche.statut = 'finalisee';
